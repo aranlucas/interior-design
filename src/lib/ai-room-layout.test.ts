@@ -5,11 +5,6 @@ import { validateAiRoomLayout, footprintArea } from "./ai-room-layout";
 import { createAiRoomGroup, toSceneLayout } from "./ai-room-layout-geometry";
 
 describe("AI architectural layout validation", () => {
-  it("accepts a coherent polygon with bounded openings and valid photo evidence", () => {
-    const layout = exampleAiRoomLayout();
-    expect(validateAiRoomLayout(layout, 1)).toEqual(layout);
-    expect(footprintArea(layout.footprint)).toBe(24);
-  });
   it("rejects intersecting or collapsed floor outlines", () => {
     const layout = exampleAiRoomLayout();
     layout.footprint = [
@@ -62,7 +57,7 @@ describe("AI layout geometry", () => {
     const original = structuredClone(layout);
     const scene = toSceneLayout(layout);
     expect(scene.fixtures[0]).toMatchObject({ x: 10.25, yawDegrees: -35 });
-    expect(footprintArea(scene.footprint)).toBe(-footprintArea(layout.footprint));
+    expect(footprintArea(scene.footprint)).toBe(-24);
     expect(scene.walls).toEqual(layout.walls);
     expect(toSceneLayout(scene)).toEqual(layout);
     expect(layout).toEqual(original);

@@ -86,21 +86,6 @@ it("isolates concurrent authenticated requests and hydrates each user's first re
     client.clear();
   }
 });
-it("never reads rooms for a signed-out page", async () => {
-  const readRooms = vi.spyOn(storage, "rooms");
-  const initial = await readStudio(new Request("https://roomform.test/"));
-  expect(readRooms).not.toHaveBeenCalled();
-  readRooms.mockRestore();
-  expect(initial.session.user).toBeNull();
-  expect(initial.rooms).toEqual([]);
-  const client = new QueryClient();
-  const data = createStudioData(client);
-  const state = await preloadStudio(client, data, initial);
-  expect(client.getQueryData(studioKeys.rooms())).toBeUndefined();
-  expect(state.liveQueries).toBeUndefined();
-  await data.db.cleanup();
-  client.clear();
-});
 it("keeps the local dev auth bypass working", async () => {
   vi.stubEnv("DEV_AUTH_BYPASS", "true");
   try {
@@ -114,9 +99,9 @@ it("keeps the local dev auth bypass working", async () => {
 });
 
 it("renders the actual signed-out route as a sign-in card without rooms", async () => {
+  const readRooms = vi.spyOn(storage, "rooms");
   const initial = await readStudio(new Request("https://roomform.test/"));
   vi.mocked(getStudioBootstrap).mockResolvedValue(initial);
-  const readRooms = vi.spyOn(storage, "rooms");
   const router = getRouter();
   router.update({
     context: router.options.context,

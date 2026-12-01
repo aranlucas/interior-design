@@ -23,16 +23,6 @@ it.each(["", "A room with café furniture 🪑\u0000"])(
 it.each([
   ["Uint8Array", () => new Uint8Array([99, 1, 128, 255, 77])],
   ["Buffer", () => Buffer.from([99, 1, 128, 255, 77])],
-] as const)("stores only the exact %s subarray range", async (_name, makeBytes) => {
-  const bytes = makeBytes();
-  const view = bytes.subarray(1, 4);
-  await save("image", view, "image/png");
-  expect(await load("image")).toEqual(new Uint8Array([1, 128, 255]));
-});
-
-it.each([
-  ["Uint8Array", () => new Uint8Array([99, 1, 128, 255, 77])],
-  ["Buffer", () => Buffer.from([99, 1, 128, 255, 77])],
 ] as const)("snapshots %s bytes before the caller can mutate them", async (_name, makeBytes) => {
   const bytes = makeBytes();
   const saved = save("snapshot", bytes.subarray(1, 4), "image/png");

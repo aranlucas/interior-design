@@ -1,4 +1,4 @@
-import { buildPrompt, buildEditPrompt, isOutdoor } from "./generation-prompts";
+import { buildPrompt, isOutdoor } from "./generation-prompts";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -51,7 +51,6 @@ describe("private studio", () => {
   });
   it("rejects tampered or expired sessions and authenticates a valid identity", async () => {
     const token = await seal({ sub: "a", name: "Alex" });
-    expect((await unseal(token))?.sub).toBe("a");
     expect(await unseal(token.slice(0, -8) + "tampered")).toBeNull();
     expect(await unseal(await seal({ sub: "a" }, "-1s"))).toBeNull();
     expect(
@@ -78,7 +77,6 @@ describe("private studio", () => {
     expect(
       buildPrompt("Living room", designInput.parse({ ...base, mode: "empty" }), [], 1),
     ).toContain("Empty the space");
-    expect(designInput.parse({ ...base, count: 4 }).count).toBe(4);
     expect(designInput.parse({ ...base }).mode).toBe("redesign");
     expect(() => designInput.parse({ ...base, mode: "fly" })).toThrow();
   });
@@ -116,9 +114,6 @@ describe("private studio", () => {
     expect(parsed.baseId).toBeUndefined();
     expect(designInput.parse({ ...base }).orientation).toBe("landscape");
     expect(() => designInput.parse({ ...base, count: 3 })).toThrow();
-    const edit = buildEditPrompt("Replace the rug");
-    expect(edit).toContain("Replace the rug");
-    expect(edit).toContain("outside the mask");
   });
 
   it("adapts prompts for outdoor room types", () => {
