@@ -149,7 +149,7 @@ export function ReferenceForm({
       {source === "link" && (
         <p className="hint">Public product pages only. If a site blocks import, use an image.</p>
       )}
-      <button className="button primary block" disabled={busy}>
+      <button type="submit" className="button primary block" disabled={busy}>
         {busy ? "Adding…" : "Add reference"}
       </button>
     </form>
@@ -180,9 +180,7 @@ export function Dialog({
         e.preventDefault();
         if (!busy) onClose();
       }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
-      }}
+      closedby={busy ? "none" : "any"}
     >
       <div className="dialog-inner">
         <div className="dialog-head">

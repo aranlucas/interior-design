@@ -7,8 +7,9 @@ export const roomInput = z.object({
   type: z.string().trim().min(1).max(60).default("Living room"),
 });
 export function roomName(type: string, taken: string[]) {
+  const existing = new Set(taken);
   let name = type;
-  for (let n = 2; taken.includes(name); n++) name = `${type} ${n}`;
+  for (let n = 2; existing.has(name); n++) name = `${type} ${n}`;
   return name;
 }
 export const designModes = ["redesign", "stage", "paint", "empty", "sketch", "freestyle"] as const;

@@ -39,40 +39,10 @@ const modeIcons: Record<Mode, LucideIcon> = {
 
 const shortLabel = (label: string | undefined) => label?.split(" · ")[0] ?? "";
 export function DesignPanel({ state }: { state: StudioState }) {
-  const {
-    generating,
-    saveStatus,
-    draftFields,
-    refine,
-    setRefine,
-    mode,
-    setMode,
-    measurements,
-    setMeasurements,
-    count,
-    setCount,
-    orientation,
-    setOrientation,
-    people,
-    setPeople,
-    lighting,
-    setLighting,
-    base,
-    active,
-    locked,
-    generate,
-  } = state;
+  const { generating, draftFields, mode, setMode, orientation, setOrientation, base, locked } =
+    state;
   const session = state.session!;
-  const failed = state.job?.roomId === state.roomId && state.job.status === "failed";
   const freestyle = mode === "freestyle";
-  const canGenerate = !!base || freestyle;
-  const sceneSummary = [
-    lighting[0].toUpperCase() + lighting.slice(1) + " light",
-    people !== "none" && people,
-    measurements ? "sized" : "size unknown",
-  ]
-    .filter(Boolean)
-    .join(", ");
   const outputSummary = [
     shortLabel(qualityOptions.find((o) => o.value === state.imageSettings.quality)?.label),
     freestyle
@@ -151,54 +121,7 @@ export function DesignPanel({ state }: { state: StudioState }) {
           />
         </label>
         <ReferencesList state={state} />
-        <details className="disclosure">
-          <summary>
-            <span>Scene</span>
-            <span className="disclosure-summary">{sceneSummary}</span>
-            <ChevronRight size={14} aria-hidden />
-          </summary>
-          <div className="disclosure-body">
-            <div className="field-row">
-              <label className="field">
-                <span>
-                  People <em>optional</em>
-                </span>
-                <div className="select">
-                  <select value={people} onChange={(e) => setPeople(e.target.value as People)}>
-                    {peopleChoices.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown size={14} />
-                </div>
-              </label>
-              <label className="field">
-                <span>Lighting</span>
-                <div className="select">
-                  <select
-                    value={lighting}
-                    onChange={(e) => setLighting(e.target.value as Lighting)}
-                  >
-                    {lightingChoices.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.label}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown size={14} />
-                </div>
-              </label>
-            </div>
-            <RoomSizeFields
-              key={state.roomId}
-              value={measurements}
-              onChange={setMeasurements}
-              disabled={locked}
-            />
-          </div>
-        </details>
+        <SceneSettings state={state} />
         <details className="disclosure">
           <summary>
             <span>Output</span>
@@ -220,80 +143,172 @@ export function DesignPanel({ state }: { state: StudioState }) {
           </div>
         </details>
       </div>
-      <div className="panel-foot">
-        {saveStatus && (
-          <span className="muted small" role="status">
-            {saveStatus}
-          </span>
-        )}
-        {active && (
-          <label className="checkbox">
-            <input type="checkbox" checked={refine} onChange={(e) => setRefine(e.target.checked)} />{" "}
-            Refine this design
-          </label>
-        )}
-        <div className="dock-row">
-          <span className="dock-label">Variations</span>
-          <div className="segmented" role="group" aria-label="Designs to generate">
-            {([1, 2, 4, 8] as const).map((n) => (
-              <button
-                key={n}
-                type="button"
-                aria-pressed={count === n}
-                disabled={locked}
-                onClick={() => setCount(n)}
-              >
-                {n}
-              </button>
-            ))}
-          </div>
-        </div>
-        {count > 1 && (
-          <p className="hint">
-            Variations run one at a time and may take longer. Each variation is billed separately,
-            including its input images.
-          </p>
-        )}
-        {failed && !generating && (
-          <p className="generation-error" role="status">
-            {state.job?.error}
-          </p>
-        )}
-        <button
-          className="button accent block generate"
-          disabled={!canGenerate || locked || !session.generationConfigured}
-          onClick={() => void generate()}
-        >
-          {generating ? (
-            <>
-              <LoaderCircle size={16} className="spin" /> Generating…
-            </>
-          ) : failed ? (
-            "Try again"
-          ) : (
-            <>
-              <Sparkles size={16} aria-hidden />
-              {refine
-                ? "Refine"
-                : count > 1
-                  ? `Generate ${count}`
-                  : freestyle
-                    ? "Generate freestyle"
-                    : state.shown === "room"
-                      ? "Generate from photo"
-                      : "Generate image"}
-            </>
-          )}
-        </button>
-        {state.shown === "room" && base && (
-          <p className="hint">For the 3D camera angle, capture a view in the room preview.</p>
-        )}
-        {!session.generationConfigured ? (
-          <p className="hint">Image generation isn’t configured. The 3D room works without AI.</p>
-        ) : !canGenerate ? (
-          <p className="hint">Add a room photo to generate.</p>
-        ) : null}
-      </div>
+      <GenerationControls state={state} />
     </aside>
+  );
+}
+
+function SceneSettings({ state }: { state: StudioState }) {
+  const { people, setPeople, lighting, setLighting, measurements, setMeasurements, locked } = state;
+  const sceneSummary = [
+    lighting[0].toUpperCase() + lighting.slice(1) + " light",
+    people !== "none" && people,
+    measurements ? "sized" : "size unknown",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return (
+    <details className="disclosure">
+      <summary>
+        <span>Scene</span>
+        <span className="disclosure-summary">{sceneSummary}</span>
+        <ChevronRight size={14} aria-hidden />
+      </summary>
+      <div className="disclosure-body">
+        <div className="field-row">
+          <label className="field">
+            <span>
+              People <em>optional</em>
+            </span>
+            <div className="select">
+              <select value={people} onChange={(e) => setPeople(e.target.value as People)}>
+                {peopleChoices.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={14} />
+            </div>
+          </label>
+          <label className="field">
+            <span>Lighting</span>
+            <div className="select">
+              <select value={lighting} onChange={(e) => setLighting(e.target.value as Lighting)}>
+                {lightingChoices.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={14} />
+            </div>
+          </label>
+        </div>
+        <RoomSizeFields
+          key={state.roomId}
+          value={measurements}
+          onChange={setMeasurements}
+          disabled={locked}
+        />
+      </div>
+    </details>
+  );
+}
+
+function GenerationControls({ state }: { state: StudioState }) {
+  const {
+    generating,
+    saveStatus,
+    refine,
+    setRefine,
+    mode,
+    count,
+    setCount,
+    base,
+    active,
+    locked,
+    generate,
+  } = state;
+  const session = state.session!;
+  const failed = state.job?.roomId === state.roomId && state.job.status === "failed";
+  const freestyle = mode === "freestyle";
+  const canGenerate = !!base || freestyle;
+  return (
+    <div className="panel-foot">
+      {saveStatus && (
+        <span className="muted small" role="status">
+          {saveStatus}
+        </span>
+      )}
+      {active && (
+        <label className="checkbox">
+          <input type="checkbox" checked={refine} onChange={(e) => setRefine(e.target.checked)} />{" "}
+          Refine this design
+        </label>
+      )}
+      <VariationPicker count={count} setCount={setCount} locked={locked} />
+      {failed && !generating && (
+        <p className="generation-error" role="status">
+          {state.job?.error}
+        </p>
+      )}
+      <button
+        className="button accent block generate"
+        disabled={!canGenerate || locked || !session.generationConfigured}
+        onClick={() => void generate()}
+      >
+        {generating ? (
+          <>
+            <LoaderCircle size={16} className="spin" /> Generating…
+          </>
+        ) : failed ? (
+          "Try again"
+        ) : (
+          <>
+            <Sparkles size={16} aria-hidden />
+            {generateLabel(state)}
+          </>
+        )}
+      </button>
+      {state.shown === "room" && base && (
+        <p className="hint">For the 3D camera angle, capture a view in the room preview.</p>
+      )}
+      {!session.generationConfigured ? (
+        <p className="hint">Image generation isn’t configured. The 3D room works without AI.</p>
+      ) : !canGenerate ? (
+        <p className="hint">Add a room photo to generate.</p>
+      ) : null}
+    </div>
+  );
+}
+
+function generateLabel({ refine, count, mode, shown }: StudioState) {
+  if (refine) return "Refine";
+  if (count > 1) return `Generate ${count}`;
+  if (mode === "freestyle") return "Generate freestyle";
+  return shown === "room" ? "Generate from photo" : "Generate image";
+}
+
+function VariationPicker({
+  count,
+  setCount,
+  locked,
+}: Pick<StudioState, "count" | "setCount" | "locked">) {
+  return (
+    <>
+      <div className="dock-row">
+        <span className="dock-label">Variations</span>
+        <div className="segmented" role="group" aria-label="Designs to generate">
+          {([1, 2, 4, 8] as const).map((n) => (
+            <button
+              key={n}
+              type="button"
+              aria-pressed={count === n}
+              disabled={locked}
+              onClick={() => setCount(n)}
+            >
+              {n}
+            </button>
+          ))}
+        </div>
+      </div>
+      {count > 1 && (
+        <p className="hint">
+          Variations run one at a time and may take longer. Each variation is billed separately,
+          including its input images.
+        </p>
+      )}
+    </>
   );
 }

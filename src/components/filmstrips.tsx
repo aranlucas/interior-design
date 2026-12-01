@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { studioKeys } from "../lib/studio-queries";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { Plus, Star, X } from "lucide-react";
 import { assetUrl, type Room } from "../lib/types";
 import { accept, api, makePreview, studioUrls } from "../lib/studio-client";
@@ -8,34 +10,36 @@ import type { StudioState } from "../hooks/use-studio";
  * Give each design a small stored preview, one at a time. A design's full PNG can be many MB;
  * after this one-time download (usually already cached by the stage), the strip loads ~50 KB.
  */
-function useDesignPreviews(room: Room, update: StudioState["update"]) {
-  const attempted = useRef(new Set<string>());
+function useDesignPreviews(room: Room) {
+  const client = useQueryClient();
+  const [attempted, setAttempted] = useState<Set<string>>(() => new Set());
+  const next = room.designs.find((design) => !design.previewKey && !attempted.has(design.id));
+  const { mutate } = useMutation({
+    mutationFn: async ({ id, key, signal }: { id: string; key: string; signal: AbortSignal }) => {
+      const response = await fetch(assetUrl(key), { signal });
+      if (!response.ok) throw new Error("Could not load the design preview.");
+      const data = new FormData();
+      data.set("roomId", room.id);
+      data.set("designId", id);
+      data.set("preview", await makePreview(await response.blob()), "preview.jpeg");
+      signal.throwIfAborted();
+      return api<Room>(studioUrls.designPreview, { method: "POST", body: data, signal });
+    },
+    onSuccess: (updated) => {
+      return client.invalidateQueries({ queryKey: studioKeys.room(updated.id) });
+    },
+    onSettled: (_data, _error, { id, signal }) => {
+      if (!signal.aborted) setAttempted((previous) => new Set(previous).add(id));
+    },
+  });
+  const id = next?.id,
+    key = next?.key;
   useEffect(() => {
-    const pending = room.designs.filter((d) => !d.previewKey && !attempted.current.has(d.id));
-    if (!pending.length) return;
-    let cancelled = false;
-    void (async () => {
-      for (const design of pending) {
-        if (cancelled) return;
-        attempted.current.add(design.id);
-        try {
-          const response = await fetch(assetUrl(design.key));
-          if (!response.ok) continue;
-          const data = new FormData();
-          data.set("roomId", room.id);
-          data.set("designId", design.id);
-          data.set("preview", await makePreview(await response.blob()), "preview.jpeg");
-          const updated = await api<Room>(studioUrls.designPreview, { method: "POST", body: data });
-          if (!cancelled) await update(updated);
-        } catch {
-          // Optional: the strip falls back to the full image.
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [room.id, room.designs, update]);
+    if (!id || !key) return;
+    const controller = new AbortController();
+    mutate({ id, key, signal: controller.signal });
+    return () => controller.abort();
+  }, [id, key, mutate]);
 }
 export function Filmstrips({ state }: { state: StudioState }) {
   const {
@@ -55,7 +59,7 @@ export function Filmstrips({ state }: { state: StudioState }) {
     upload,
   } = state;
   const room = state.room!;
-  useDesignPreviews(room, state.update);
+  useDesignPreviews(room);
   const [savedOnly, setSavedOnly] = useState(false);
   const starredCount = room.designs.filter((d) => d.starred).length;
   if (savedOnly && starredCount === 0) setSavedOnly(false);

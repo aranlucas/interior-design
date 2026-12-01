@@ -22,7 +22,7 @@ export function StudioDialogs({ state }: { state: StudioState }) {
               <span>Name</span>
               <input name="name" defaultValue={room.name} required maxLength={100} autoFocus />
             </label>
-            <button className="button primary block" disabled={busy}>
+            <button type="submit" className="button primary block" disabled={busy}>
               {busy ? "Saving…" : "Save"}
             </button>
           </form>
@@ -69,7 +69,7 @@ export function StudioDialogs({ state }: { state: StudioState }) {
               </div>
             )}
             <p className="hint">Include units. Used as scale guidance.</p>
-            <button className="button primary block" disabled={busy}>
+            <button type="submit" className="button primary block" disabled={busy}>
               {busy ? "Saving…" : "Save"}
             </button>
           </form>
