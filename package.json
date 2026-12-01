@@ -56,5 +56,12 @@
   },
   "engines": {
     "node": ">=24.8.0"
+  },
+  "reactDoctor": {
+    "ignore": {
+      "files": [
+        ".output/**"
+      ]
+    }
   }
 }
