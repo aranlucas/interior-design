@@ -59,7 +59,6 @@ export function Filmstrips({ state }: { state: StudioState }) {
   const [savedOnly, setSavedOnly] = useState(false);
   const starredCount = room.designs.filter((d) => d.starred).length;
   if (savedOnly && starredCount === 0) setSavedOnly(false);
-  const designs = savedOnly ? room.designs.filter((d) => d.starred) : room.designs;
   return (
     <div className="strips">
       <Strip label="Photos">
@@ -88,7 +87,8 @@ export function Filmstrips({ state }: { state: StudioState }) {
               disabled={locked}
               onClick={() => void deleteAsset(a)}
             >
-              <X size={12} />
+              <X size={12} aria-hidden="true" />
+              <span className="thumb-delete-label">Delete</span>
             </button>
           </div>
         ))}
@@ -117,38 +117,48 @@ export function Filmstrips({ state }: { state: StudioState }) {
             ) : undefined
           }
         >
-          {designs.map((d, i) => (
-            <div className="thumb-wrap" key={d.id}>
-              <button
-                className="thumb"
-                aria-pressed={active?.id === d.id}
-                disabled={generating}
-                aria-label={`Show design ${designs.length - i}`}
-                title={d.createdAt}
-                onClick={() => {
-                  setDesignId(d.id);
-                  setBaseId(d.baseId);
-                  setView("design");
-                }}
-              >
-                <img src={assetUrl(d.previewKey ?? d.key)} alt="" loading="lazy" decoding="async" />
-              </button>
-              {d.starred && (
-                <span className="thumb-star" aria-label="Saved design">
-                  <Star size={11} />
-                </span>
-              )}
-              <button
-                className="thumb-delete"
-                disabled={locked}
-                aria-label={`Delete design ${designs.length - i}`}
-                title="Delete design"
-                onClick={() => void deleteDesign(d.id)}
-              >
-                <X size={12} />
-              </button>
-            </div>
-          ))}
+          {room.designs.map((d, i) => {
+            if (savedOnly && !d.starred) return null;
+            const number = room.designs.length - i;
+            return (
+              <div className="thumb-wrap" key={d.id}>
+                <button
+                  className="thumb"
+                  aria-pressed={active?.id === d.id}
+                  disabled={generating}
+                  aria-label={`Show design ${number}`}
+                  title={`Design ${number} · ${d.createdAt}`}
+                  onClick={() => {
+                    setDesignId(d.id);
+                    setBaseId(d.baseId);
+                    setView("design");
+                  }}
+                >
+                  <img
+                    src={assetUrl(d.previewKey ?? d.key)}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </button>
+                {d.starred && (
+                  <span className="thumb-star" aria-label="Saved design">
+                    <Star size={11} />
+                  </span>
+                )}
+                <button
+                  className="thumb-delete"
+                  disabled={locked}
+                  aria-label={`Delete design ${number}`}
+                  title="Delete design"
+                  onClick={() => void deleteDesign(d.id)}
+                >
+                  <X size={12} aria-hidden="true" />
+                  <span className="thumb-delete-label">Delete</span>
+                </button>
+              </div>
+            );
+          })}
         </Strip>
       )}
       <input
