@@ -3,6 +3,7 @@ import { assetUrl } from "../lib/types";
 import type { StudioState } from "../hooks/use-studio";
 export function ReferencesList({ state }: { state: StudioState }) {
   const { refs, selected, setSelected, locked, setModal, setSizeAsset, deleteAsset } = state;
+  const selectedIds = new Set(selected);
   return (
     <div className="field">
       <div className="field-head">
@@ -21,7 +22,7 @@ export function ReferencesList({ state }: { state: StudioState }) {
       {refs.length ? (
         <ul className="refs">
           {refs.map((a) => {
-            const on = selected.includes(a.id);
+            const on = selectedIds.has(a.id);
             return (
               <li key={a.id} className={on ? "ref on" : "ref"}>
                 <button

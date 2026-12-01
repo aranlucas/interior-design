@@ -14,6 +14,31 @@ type View = {
   photo: (index: number) => void;
 };
 
+function reconstructionTransform(data: ReconstructedScene) {
+  const axes = [0, 1, 2].map((axis) =>
+    data.positions.filter((_, i) => i % 3 === axis).sort((a, b) => a - b),
+  );
+  const low = axes.map((values) => values[Math.floor(values.length * 0.02)] ?? 0);
+  const high = axes.map((values) => values[Math.floor(values.length * 0.98)] ?? 1);
+  const center = new THREE.Vector3(
+    ...(low.map((v, i) => (v + high[i]) / 2) as [number, number, number]),
+  );
+  const extent = Math.max(...high.map((v, i) => v - low[i]), 0.01);
+  const scale = 10 / extent;
+  const up = new THREE.Vector3();
+  data.cameras.forEach((pose) =>
+    up.add(new THREE.Vector3(0, -1, 0).applyQuaternion(new THREE.Quaternion(...pose.rotation))),
+  );
+  if (up.lengthSq() < 0.0001) up.set(0, 1, 0);
+  const upright = new THREE.Quaternion().setFromUnitVectors(
+    up.normalize(),
+    new THREE.Vector3(0, 1, 0),
+  );
+  const transform = (point: THREE.Vector3) =>
+    point.sub(center).applyQuaternion(upright).multiplyScalar(scale);
+  return { upright, transform };
+}
+
 export function ReconstructedRoomScene({
   data,
   photos,
@@ -43,27 +68,7 @@ export function ReconstructedRoomScene({
     const controls = new OrbitControls(camera, renderer.domElement);
     const render = () => renderer.render(scene, camera);
     controls.addEventListener("change", render);
-    const axes = [0, 1, 2].map((axis) =>
-      data.positions.filter((_, i) => i % 3 === axis).sort((a, b) => a - b),
-    );
-    const low = axes.map((values) => values[Math.floor(values.length * 0.02)] ?? 0);
-    const high = axes.map((values) => values[Math.floor(values.length * 0.98)] ?? 1);
-    const center = new THREE.Vector3(
-      ...(low.map((v, i) => (v + high[i]) / 2) as [number, number, number]),
-    );
-    const extent = Math.max(...high.map((v, i) => v - low[i]), 0.01);
-    const scale = 10 / extent;
-    const up = new THREE.Vector3();
-    data.cameras.forEach((pose) =>
-      up.add(new THREE.Vector3(0, -1, 0).applyQuaternion(new THREE.Quaternion(...pose.rotation))),
-    );
-    if (up.lengthSq() < 0.0001) up.set(0, 1, 0);
-    const upright = new THREE.Quaternion().setFromUnitVectors(
-      up.normalize(),
-      new THREE.Vector3(0, 1, 0),
-    );
-    const transform = (point: THREE.Vector3) =>
-      point.sub(center).applyQuaternion(upright).multiplyScalar(scale);
+    const { upright, transform } = reconstructionTransform(data);
     const positions: number[] = [],
       colors: number[] = [];
     const color = new THREE.Color();
@@ -116,7 +121,8 @@ export function ReconstructedRoomScene({
     scene.add(new THREE.LineSegments(cameraGeometry, cameraMaterial));
     geometry.computeBoundingSphere();
     const sphere = geometry.boundingSphere ?? new THREE.Sphere(new THREE.Vector3(), 5);
-    function fit() {
+    function fit(aspect = camera.aspect) {
+      camera.aspect = aspect;
       const halfFov = THREE.MathUtils.degToRad(45 / 2);
       const fov = Math.min(halfFov, Math.atan(Math.tan(halfFov) * camera.aspect));
       camera.fov = 45;
@@ -153,9 +159,8 @@ export function ReconstructedRoomScene({
       const { width, height } = element.getBoundingClientRect();
       if (!width || !height) return;
       renderer.setSize(width, height);
-      camera.aspect = width / height;
       camera.up.set(0, 1, 0);
-      fit();
+      fit(width / height);
     };
     const lost = (event: Event) => {
       event.preventDefault();
@@ -169,6 +174,7 @@ export function ReconstructedRoomScene({
     return () => {
       view.current = null;
       observer.disconnect();
+      controls.removeEventListener("change", render);
       controls.dispose();
       geometry.dispose();
       material.dispose();

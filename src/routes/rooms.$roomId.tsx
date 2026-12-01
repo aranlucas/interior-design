@@ -1,4 +1,4 @@
-import { createFileRoute, notFound, redirect } from "@tanstack/react-router";
+import { createFileRoute, Link, notFound, redirect } from "@tanstack/react-router";
 import { HydrationBoundary } from "@tanstack/react-db";
 import { preloadRoom } from "../lib/studio-data";
 import { studioKeys } from "../lib/studio-queries";
@@ -18,7 +18,7 @@ export const Route = createFileRoute("/rooms/$roomId")({
     <main className="center">
       <div className="card">
         <h1>Room not found</h1>
-        <a href="/rooms">Back to rooms</a>
+        <Link to="/rooms">Back to rooms</Link>
       </div>
     </main>
   ),

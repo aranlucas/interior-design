@@ -22,46 +22,46 @@ export function DesignEditor({
   const [refIds, setRefIds] = useState(() =>
     state.selected.filter((id) => state.refs.some((r) => r.id === id)).slice(0, 4),
   );
+  const selectedIds = new Set(refIds);
   const [error, setError] = useState("");
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const imageRef = useRef<ImageBitmap | null>(null);
+  const imageRef = useRef<HTMLImageElement | null>(null);
   const maskRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
   const lastRef = useRef<{ x: number; y: number } | null>(null);
   const strokesRef = useRef(0);
   useEffect(() => {
+    const image = new Image();
     let cancelled = false;
-    (async () => {
-      const response = await fetch(assetUrl(design.key));
-      if (!response.ok) throw new Error("Could not load the design image.");
-      const bitmap = await createImageBitmap(await response.blob());
-      if (cancelled) {
-        bitmap.close();
-        return;
-      }
-      const scale = Math.min(1, MAX / Math.max(bitmap.width, bitmap.height));
-      const width = Math.round(bitmap.width * scale);
-      const height = Math.round(bitmap.height * scale);
-      imageRef.current = bitmap;
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      canvas.width = width;
-      canvas.height = height;
-      canvas.getContext("2d")!.drawImage(bitmap, 0, 0, width, height);
-      const mask = document.createElement("canvas");
-      mask.width = width;
-      mask.height = height;
-      const ctx = mask.getContext("2d")!;
-      ctx.fillStyle = "#000";
-      ctx.fillRect(0, 0, width, height);
-      maskRef.current = mask;
-      setReady(true);
-    })().catch((e: unknown) =>
-      setError(e instanceof Error ? e.message : "Could not load the design image."),
-    );
+    image.src = assetUrl(design.key);
+    void image
+      .decode()
+      .then(() => {
+        if (cancelled) return;
+        const scale = Math.min(1, MAX / Math.max(image.naturalWidth, image.naturalHeight));
+        const width = Math.round(image.naturalWidth * scale);
+        const height = Math.round(image.naturalHeight * scale);
+        imageRef.current = image;
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext("2d")!.drawImage(image, 0, 0, width, height);
+        const mask = document.createElement("canvas");
+        mask.width = width;
+        mask.height = height;
+        const ctx = mask.getContext("2d")!;
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, width, height);
+        maskRef.current = mask;
+        setReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) setError("Could not load the design image.");
+      });
     return () => {
       cancelled = true;
-      imageRef.current?.close();
+      image.removeAttribute("src");
       imageRef.current = null;
     };
   }, [design.key]);
@@ -130,16 +130,16 @@ export function DesignEditor({
     lastRef.current = null;
   }
   function reset() {
-    const bitmap = imageRef.current;
+    const image = imageRef.current;
     const mask = maskRef.current;
     const canvas = canvasRef.current;
-    if (!bitmap || !mask || !canvas) return;
+    if (!image || !mask || !canvas) return;
     const mctx = mask.getContext("2d")!;
     mctx.globalCompositeOperation = "source-over";
     mctx.fillStyle = "#000";
     mctx.fillRect(0, 0, mask.width, mask.height);
     canvas.getContext("2d")!.clearRect(0, 0, canvas.width, canvas.height);
-    canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
     strokesRef.current = 0;
     lastRef.current = null;
   }
@@ -156,9 +156,12 @@ export function DesignEditor({
     }
     setBusy(true);
     try {
-      const bitmap = imageRef.current;
-      if (!bitmap) throw new Error("Could not load the design image.");
-      const maskBlob = await exportEditMask(mask, bitmap);
+      const image = imageRef.current;
+      if (!image) throw new Error("Could not load the design image.");
+      const maskBlob = await exportEditMask(mask, {
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+      });
       const ok = await state.submitEdit(design, instruction.trim(), maskBlob, refIds);
       if (ok) onClose();
     } catch (e) {
@@ -215,7 +218,7 @@ export function DesignEditor({
             References <em>up to 4, sent with the edit</em>
           </legend>
           {state.refs.map((ref) => {
-            const on = refIds.includes(ref.id);
+            const on = selectedIds.has(ref.id);
             return (
               <label className="checkbox" key={ref.id}>
                 <input

@@ -1,5 +1,5 @@
 import { cameraInput } from "../lib/camera-input";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -27,7 +27,9 @@ export function RoomScene({
   const host = useRef<HTMLDivElement>(null);
   const setup = useRef<Scene | null>(null);
   const currentModel = useRef(model);
-  currentModel.current = model;
+  useLayoutEffect(() => {
+    currentModel.current = model;
+  }, [model]);
   const [error, setError] = useState("");
   const [textureError, setTextureError] = useState(false);
 

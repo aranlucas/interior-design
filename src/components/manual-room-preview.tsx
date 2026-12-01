@@ -32,15 +32,18 @@ export default function ManualRoomPreview({ state }: { state: StudioState }) {
     event.preventDefault();
     if (!parsed.success) return;
     setSaving(true);
-    await state.run(async () => {
-      const result = await api<Room>("/api/rooms", {
-        ...json({ roomId: room.id, model }),
-        method: "PUT",
+    try {
+      await state.run(async () => {
+        const result = await api<Room>("/api/rooms", {
+          ...json({ roomId: room.id, model }),
+          method: "PUT",
+        });
+        await state.update(result);
+        setSaved(JSON.stringify(model));
       });
-      await state.update(result);
-      setSaved(JSON.stringify(model));
-    });
-    setSaving(false);
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (

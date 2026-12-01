@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useHydrated } from "@tanstack/react-router";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   Brush,
   Clapperboard,
@@ -16,7 +17,6 @@ import { Filmstrips } from "./filmstrips";
 import { DesignEditor } from "./design-editor";
 import { CompareVideo } from "./compare-video";
 import type { StudioState } from "../hooks/use-studio";
-import { lazy, Suspense } from "react";
 const RoomPreview = lazy(() => import("./room-preview"));
 /** Fetch the stored prompt only when opened; it is too large to keep in room data. */
 function DesignPrompt({ promptKey }: { promptKey: string }) {
@@ -28,7 +28,11 @@ function DesignPrompt({ promptKey }: { promptKey: string }) {
         if (!e.currentTarget.open || text !== undefined) return;
         fetch(assetUrl(promptKey))
           .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
-          .then(setText, () => setFailed(true));
+          .then((value) => {
+            setText(value);
+            setFailed(false);
+          })
+          .catch(() => setFailed(true));
       }}
     >
       <summary>Prompt sent to the image model</summary>
@@ -46,116 +50,32 @@ const modeLabel = (mode?: string) =>
       (mode ? mode[0].toUpperCase() + mode.slice(1) : "Redesign"));
 const qualityLabel = (quality: string) =>
   quality === "xhigh" ? "Extra high" : quality[0].toUpperCase() + quality.slice(1);
-const formatCreated = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+const createdFormat: Intl.DateTimeFormatOptions = {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+};
+const serverDateFormat = new Intl.DateTimeFormat("en-US", { ...createdFormat, timeZone: "UTC" });
+const localDateFormat = new Intl.DateTimeFormat(undefined, createdFormat);
+function formatCreated(iso: string, hydrated: boolean) {
+  const time = Date.parse(iso);
+  return Number.isFinite(time)
+    ? (hydrated ? localDateFormat : serverDateFormat).format(time)
+    : "Invalid Date";
+}
+
 export function StudioStage({ state }: { state: StudioState }) {
-  const {
-    generating,
-    setView,
-    split,
-    setSplit,
-    dragging,
-    setDragging,
-    input,
-    photos,
-    base,
-    design,
-    shown,
-    active,
-    before,
-    locked,
-    count,
-    toggleStarred,
-    drop,
-    modal,
-    sizeAsset,
-    setBaseId,
-    setDesignId,
-  } = state;
+  const { generating, dragging, setDragging, photos, design, shown, active, before, count, drop } =
+    state;
   const room = state.room!;
   const [editing, setEditing] = useState(false);
   const [video, setVideo] = useState(false);
   const comparisonKey = design?.guide?.key || before?.key;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (shown === "room") return;
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-      if (editing || video || modal || sizeAsset || locked) return;
-      const el = e.target;
-      if (
-        el instanceof HTMLElement &&
-        (el.tagName === "INPUT" ||
-          el.tagName === "TEXTAREA" ||
-          el.tagName === "SELECT" ||
-          el.isContentEditable)
-      )
-        return;
-      const next = stepPhoto(photos, base?.id || "", e.key === "ArrowRight" ? 1 : -1);
-      if (!next) return;
-      e.preventDefault();
-      setBaseId(next.id);
-      setDesignId("");
-      setView("photo");
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [
-    photos,
-    base,
-    modal,
-    sizeAsset,
-    locked,
-    shown,
-    editing,
-    video,
-    setBaseId,
-    setDesignId,
-    setView,
-  ]);
+  usePhotoShortcuts(state, editing || video);
   return (
     <section className="stage">
-      <div className="stage-bar">
-        {photos.length > 0 || room.designs.length > 0 ? (
-          <div className="tabs" role="group" aria-label="View">
-            {(["photo", "room", ...(design ? (["design", "compare"] as const) : [])] as const).map(
-              (v) => (
-                <button
-                  key={v}
-                  aria-pressed={shown === v}
-                  disabled={v === "compare" && !comparisonKey}
-                  onClick={() => setView(v)}
-                >
-                  {v === "photo"
-                    ? "Photo"
-                    : v === "room"
-                      ? "3D room"
-                      : v === "design"
-                        ? "Design"
-                        : "Compare"}
-                </button>
-              ),
-            )}
-          </div>
-        ) : (
-          <span className="stage-count">
-            {photos.length
-              ? `${photos.length} photo${photos.length > 1 ? "s" : ""}`
-              : "No photos yet"}
-          </span>
-        )}
-        {(photos.length > 0 || room.designs.length > 0) && (
-          <span className="stage-count hide-sm">
-            {photos.length} photo{photos.length === 1 ? "" : "s"}, {room.designs.length} design
-            {room.designs.length === 1 ? "" : "s"}
-          </span>
-        )}
-      </div>
+      <StageTabs state={state} comparisonKey={comparisonKey} />
       <div
         className={`canvas${shown === "room" && photos.length ? " room-canvas" : ""}${dragging ? " dragging" : ""}`}
         onDragOver={(e) => {
@@ -179,104 +99,13 @@ export function StudioStage({ state }: { state: StudioState }) {
             </Suspense>
           </div>
         )}
-        {shown === "room" && photos.length ? null : shown === "compare" &&
-          design &&
-          comparisonKey ? (
-          <>
-            <img
-              src={assetUrl(comparisonKey)}
-              alt={design.guide ? "Captured 3D guide" : "Original photo"}
-            />
-            <div className="after" style={{ clipPath: `inset(0 0 0 ${split}%)` }}>
-              <img src={assetUrl(design.key)} alt="Design" />
-            </div>
-            <div className="split-line" style={{ left: `${split}%` }}>
-              <span>
-                <MoveHorizontal size={16} />
-              </span>
-            </div>
-            <input
-              className="split-input"
-              type="range"
-              min="0"
-              max="100"
-              value={split}
-              aria-label={
-                design.guide ? "Compare 3D guide and design" : "Compare original and design"
-              }
-              onChange={(e) => setSplit(Number(e.target.value))}
-            />
-            <span className="tag left">{design.guide ? "3D guide" : "Before"}</span>
-            <span className="tag right">After</span>
-          </>
-        ) : active ? (
-          <img src={assetUrl(active.key)} alt="Design" />
-        ) : base ? (
-          <img src={assetUrl(base.key)} alt={base.name} />
-        ) : (
-          <div className="dropzone">
-            <ImagePlus size={28} strokeWidth={1.5} />
-            <p>Drop room photos here</p>
-            <button className="button" disabled={locked} onClick={() => input.current?.click()}>
-              Choose photos
-            </button>
-            <small className="muted">JPG, PNG or WebP, up to 25 MB each</small>
-          </div>
-        )}
-        {active && (
-          <span className="stage-actions" role="toolbar" aria-label="Design actions">
-            <button
-              className="icon-button"
-              aria-label="Brush edit this design"
-              title="Brush edit"
-              disabled={locked}
-              onClick={() => setEditing(true)}
-            >
-              <Brush size={16} />
-            </button>
-            {active.mode !== "final" && active.generation?.quality !== "max" && (
-              <button
-                className="icon-button"
-                aria-label="Render final at maximum detail"
-                title="Render final · max quality, same design"
-                disabled={locked || !state.session?.generationConfigured}
-                onClick={() => void state.renderFinal(active)}
-              >
-                <Sparkles size={16} />
-              </button>
-            )}
-            {comparisonKey && (
-              <button
-                className="icon-button"
-                aria-label="Export before/after video"
-                title="Before/after video"
-                disabled={locked}
-                onClick={() => setVideo(true)}
-              >
-                <Clapperboard size={16} />
-              </button>
-            )}
-            <button
-              className="icon-button"
-              aria-pressed={!!active.starred}
-              aria-label={active.starred ? `Unsave ${active.mode || "this"} design` : "Save design"}
-              title={active.starred ? "Unsave design" : "Save design"}
-              disabled={locked}
-              onClick={() => void toggleStarred(active.id)}
-            >
-              <Star size={16} className={active.starred ? "star-on" : undefined} />
-            </button>
-            <a
-              className="icon-button"
-              href={assetUrl(active.key)}
-              download={`${room.name}-roomform.png`}
-              aria-label="Download design"
-              title="Download"
-            >
-              <Download size={16} />
-            </a>
-          </span>
-        )}
+        <StageImage state={state} comparisonKey={comparisonKey} />
+        <DesignActions
+          state={state}
+          comparisonKey={comparisonKey}
+          onEdit={() => setEditing(true)}
+          onVideo={() => setVideo(true)}
+        />
         {generating && (
           <div className="overlay" role="status" aria-live="polite">
             <LoaderCircle className="spin" size={22} />
@@ -288,18 +117,15 @@ export function StudioStage({ state }: { state: StudioState }) {
             </small>
           </div>
         )}
-        {shown === "design" && active?.mode === "freestyle" && (
-          <span className="tag right">Freestyle, no input photo</span>
-        )}
-        {shown === "design" && active?.inferred && (
-          <span className="tag right">AI finish with inferred areas</span>
-        )}
-        {shown === "design" && active?.guide && (
-          <span className="tag right">Guided by 3D layout, geometry estimated</span>
-        )}
+        {shown === "design" && <DesignTags active={active} />}
       </div>
       {editing && active && (
-        <DesignEditor state={state} design={active} onClose={() => setEditing(false)} />
+        <DesignEditor
+          key={active.key}
+          state={state}
+          design={active}
+          onClose={() => setEditing(false)}
+        />
       )}
       {video && active && comparisonKey && (
         <CompareVideo
@@ -309,6 +135,88 @@ export function StudioStage({ state }: { state: StudioState }) {
           onClose={() => setVideo(false)}
         />
       )}
+      <DesignDetails active={active} />
+      <Filmstrips state={state} />
+    </section>
+  );
+}
+
+function usePhotoShortcuts(state: StudioState, dialogOpen: boolean) {
+  const { shown, modal, sizeAsset, locked, photos, base, setBaseId, setDesignId, setView } = state;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (shown === "room") return;
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      if (dialogOpen || modal || sizeAsset || locked) return;
+      const el = e.target;
+      if (
+        el instanceof HTMLElement &&
+        (el.tagName === "INPUT" ||
+          el.tagName === "TEXTAREA" ||
+          el.tagName === "SELECT" ||
+          el.isContentEditable)
+      )
+        return;
+      const next = stepPhoto(photos, base?.id || "", e.key === "ArrowRight" ? 1 : -1);
+      if (!next) return;
+      e.preventDefault();
+      setBaseId(next.id);
+      setDesignId("");
+      setView("photo");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [photos, base, modal, sizeAsset, locked, shown, dialogOpen, setBaseId, setDesignId, setView]);
+}
+
+function StageTabs({ state, comparisonKey }: { state: StudioState; comparisonKey?: string }) {
+  const { photos, room, design, shown, setView } = state;
+  if (!room) return null;
+  return (
+    <div className="stage-bar">
+      {photos.length > 0 || room.designs.length > 0 ? (
+        <div className="tabs" role="group" aria-label="View">
+          {(["photo", "room", ...(design ? (["design", "compare"] as const) : [])] as const).map(
+            (v) => (
+              <button
+                key={v}
+                aria-pressed={shown === v}
+                disabled={v === "compare" && !comparisonKey}
+                onClick={() => setView(v)}
+              >
+                {v === "photo"
+                  ? "Photo"
+                  : v === "room"
+                    ? "3D room"
+                    : v === "design"
+                      ? "Design"
+                      : "Compare"}
+              </button>
+            ),
+          )}
+        </div>
+      ) : (
+        <span className="stage-count">
+          {photos.length
+            ? `${photos.length} photo${photos.length > 1 ? "s" : ""}`
+            : "No photos yet"}
+        </span>
+      )}
+      {(photos.length > 0 || room.designs.length > 0) && (
+        <span className="stage-count hide-sm">
+          {photos.length} photo{photos.length === 1 ? "" : "s"}, {room.designs.length} design
+          {room.designs.length === 1 ? "" : "s"}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function DesignDetails({ active }: Pick<StudioState, "active">) {
+  const hydrated = useHydrated();
+  return (
+    <>
       {active && (
         <dl className="title-block" aria-label="Design details">
           <div>
@@ -330,7 +238,7 @@ export function StudioStage({ state }: { state: StudioState }) {
           <div>
             <dt>Created</dt>
             <dd className="num">
-              <time dateTime={active.createdAt}>{formatCreated(active.createdAt)}</time>
+              <time dateTime={active.createdAt}>{formatCreated(active.createdAt, hydrated)}</time>
             </dd>
           </div>
         </dl>
@@ -391,7 +299,130 @@ export function StudioStage({ state }: { state: StudioState }) {
           )}
         </div>
       )}
-      <Filmstrips state={state} />
-    </section>
+    </>
+  );
+}
+
+function DesignActions({
+  state,
+  comparisonKey,
+  onEdit,
+  onVideo,
+}: {
+  state: StudioState;
+  comparisonKey?: string;
+  onEdit: () => void;
+  onVideo: () => void;
+}) {
+  const { active, locked, toggleStarred, room } = state;
+  if (!room || !active) return null;
+  return (
+    <span className="stage-actions" role="toolbar" aria-label="Design actions">
+      <button
+        className="icon-button"
+        aria-label="Brush edit this design"
+        title="Brush edit"
+        disabled={locked}
+        onClick={onEdit}
+      >
+        <Brush size={16} />
+      </button>
+      {active.mode !== "final" && active.generation?.quality !== "max" && (
+        <button
+          className="icon-button"
+          aria-label="Render final at maximum detail"
+          title="Render final · max quality, same design"
+          disabled={locked || !state.session?.generationConfigured}
+          onClick={() => void state.renderFinal(active)}
+        >
+          <Sparkles size={16} />
+        </button>
+      )}
+      {comparisonKey && (
+        <button
+          className="icon-button"
+          aria-label="Export before/after video"
+          title="Before/after video"
+          disabled={locked}
+          onClick={onVideo}
+        >
+          <Clapperboard size={16} />
+        </button>
+      )}
+      <button
+        className="icon-button"
+        aria-pressed={!!active.starred}
+        aria-label={active.starred ? `Unsave ${active.mode || "this"} design` : "Save design"}
+        title={active.starred ? "Unsave design" : "Save design"}
+        disabled={locked}
+        onClick={() => void toggleStarred(active.id)}
+      >
+        <Star size={16} className={active.starred ? "star-on" : undefined} />
+      </button>
+      <a
+        className="icon-button"
+        href={assetUrl(active.key)}
+        download={`${room.name}-roomform.png`}
+        aria-label="Download design"
+        title="Download"
+      >
+        <Download size={16} />
+      </a>
+    </span>
+  );
+}
+
+function StageImage({ state, comparisonKey }: { state: StudioState; comparisonKey?: string }) {
+  const { shown, photos, design, split, setSplit, active, base, locked, input } = state;
+  if (shown === "room" && photos.length) return null;
+  if (shown === "compare" && design && comparisonKey)
+    return (
+      <>
+        <img
+          src={assetUrl(comparisonKey)}
+          alt={design.guide ? "Captured 3D guide" : "Original photo"}
+        />
+        <div className="after" style={{ clipPath: `inset(0 0 0 ${split}%)` }}>
+          <img src={assetUrl(design.key)} alt="Design" />
+        </div>
+        <div className="split-line" style={{ left: `${split}%` }}>
+          <span>
+            <MoveHorizontal size={16} />
+          </span>
+        </div>
+        <input
+          className="split-input"
+          type="range"
+          min="0"
+          max="100"
+          value={split}
+          aria-label={design.guide ? "Compare 3D guide and design" : "Compare original and design"}
+          onChange={(e) => setSplit(Number(e.target.value))}
+        />
+        <span className="tag left">{design.guide ? "3D guide" : "Before"}</span>
+        <span className="tag right">After</span>
+      </>
+    );
+  if (active) return <img src={assetUrl(active.key)} alt="Design" />;
+  if (base) return <img src={assetUrl(base.key)} alt={base.name} />;
+  return (
+    <div className="dropzone">
+      <ImagePlus size={28} strokeWidth={1.5} />
+      <p>Drop room photos here</p>
+      <button className="button" disabled={locked} onClick={() => input.current?.click()}>
+        Choose photos
+      </button>
+      <small className="muted">JPG, PNG or WebP, up to 25 MB each</small>
+    </div>
+  );
+}
+
+function DesignTags({ active }: Pick<StudioState, "active">) {
+  return (
+    <>
+      {active?.mode === "freestyle" && <span className="tag right">Freestyle, no input photo</span>}
+      {active?.inferred && <span className="tag right">AI finish with inferred areas</span>}
+      {active?.guide && <span className="tag right">Guided by 3D layout, geometry estimated</span>}
+    </>
   );
 }

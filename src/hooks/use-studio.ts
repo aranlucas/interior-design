@@ -1,10 +1,18 @@
+import { forEachInOrder } from "../lib/for-each-in-order";
 import { focalLength35mm } from "../lib/exif";
 import { applyWatchedJob } from "../lib/watched-job";
 import { generationOptions, sessionOptions } from "../lib/studio-queries";
 import { findProblems, useLiveQuery } from "@tanstack/react-db";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useStudioData, studioRoomsQuery, studioRoomQuery } from "../lib/studio-data";
-import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+} from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useStudioError } from "../lib/studio-feedback";
 import { useRoomDrafts } from "./use-room-drafts";
@@ -21,23 +29,44 @@ import {
   type Lighting,
   type Orientation,
 } from "../lib/studio-client";
-export function useStudio(roomId: string) {
-  const { getRoom, update, change, runRoom, summaries, watching } = useStudioData();
-  const queryClient = useQueryClient();
+function studioSelection(room: Room | undefined, baseId: string, designId: string, view: View) {
+  const photos = room?.assets.filter((a) => a.kind === "room") || [];
+  const refs = room?.assets.filter((a) => a.kind !== "room") || [];
+  const base = photos.find((a) => a.id === baseId) || photos[0];
+  const design =
+    room?.designs.find((d) => d.id === designId) ||
+    room?.designs.find((d) => d.baseId === base?.id);
+  const shown = view === "room" ? "room" : design ? view : "photo";
+  const active = shown === "design" || shown === "compare" ? design : undefined;
+  const before = design && photos.find((a) => a.id === design.baseId);
+  return { photos, refs, base, design, shown, active, before } as const;
+}
+
+function useStudioRoom(roomId: string) {
   const sessionQuery = useQuery(sessionOptions());
   const session = sessionQuery.data;
   const { data: all = [], health } = useLiveQuery({
     ...studioRoomsQuery,
     query: session?.user ? studioRoomsQuery.query : () => undefined,
   });
-  const navigate = useNavigate();
-  const setRoomId = (id: string) =>
-    id ? navigate({ to: "/rooms/$roomId", params: { roomId: id } }) : navigate({ to: "/rooms" });
-  const rooms = getRoom(roomId);
   const { data: room, health: roomHealth } = useLiveQuery({
     ...studioRoomQuery(roomId),
     query: roomId ? studioRoomQuery(roomId).query : () => undefined,
   });
+  const problemHealth = roomHealth?.hasErrors ? roomHealth : health;
+  const roomProblem = problemHealth && findProblems(problemHealth)[0];
+  const queryError = sessionQuery.error || roomProblem?.error || roomProblem?.failureReason;
+  return { session, all, room, roomError: queryError };
+}
+
+export function useStudio(roomId: string) {
+  const { getRoom, update, change, runRoom, summaries, watching } = useStudioData();
+  const queryClient = useQueryClient();
+  const { session, all, room, roomError } = useStudioRoom(roomId);
+  const navigate = useNavigate();
+  const setRoomId = (id: string) =>
+    id ? navigate({ to: "/rooms/$roomId", params: { roomId: id } }) : navigate({ to: "/rooms" });
+  const rooms = getRoom(roomId);
   const [modal, setModal] = useState<"room" | "reference" | "rename" | null>(null);
   const [sizeAsset, setSizeAsset] = useState<Asset | null>(null);
   const setError = useStudioError();
@@ -74,7 +103,9 @@ export function useStudio(roomId: string) {
   });
   const job = jobQuery.data?.job ?? null;
   const currentRoom = useRef(roomId);
-  currentRoom.current = roomId;
+  useLayoutEffect(() => {
+    currentRoom.current = roomId;
+  }, [roomId]);
   useEffect(() => {
     if (!jobQuery.data) return;
     const result = jobQuery.data;
@@ -89,26 +120,18 @@ export function useStudio(roomId: string) {
     }).catch((error: unknown) => {
       setError(error instanceof Error ? error.message : "Could not update room.");
     });
-  }, [jobQuery.data, update]);
+  }, [jobQuery.data, watching, setError, update]);
   const generating = starting || (job?.status === "running" && job.roomId === roomId);
-  const problemHealth = roomHealth?.hasErrors ? roomHealth : health;
-  const roomProblem = problemHealth && findProblems(problemHealth)[0];
-  const roomError = roomProblem && (roomProblem.error || roomProblem.failureReason);
-  const queryError = sessionQuery.error || roomError || jobQuery.error;
-  const [seenError, setSeenError] = useState<typeof queryError>(null);
-  if (queryError && queryError !== seenError) {
-    setSeenError(queryError);
-    setError(queryError.message);
-  }
-  const photos = room?.assets.filter((a) => a.kind === "room") || [];
-  const refs = room?.assets.filter((a) => a.kind !== "room") || [];
-  const base = photos.find((a) => a.id === baseId) || photos[0];
-  const design =
-    room?.designs.find((d) => d.id === designId) ||
-    room?.designs.find((d) => d.baseId === base?.id);
-  const shown = view === "room" ? "room" : design ? view : "photo";
-  const active = shown === "design" || shown === "compare" ? design : undefined;
-  const before = design && photos.find((a) => a.id === design.baseId);
+  const queryError = roomError || jobQuery.error;
+  useEffect(() => {
+    if (queryError) setError(queryError.message);
+  }, [queryError, setError]);
+  const { photos, refs, base, design, shown, active, before } = studioSelection(
+    room,
+    baseId,
+    designId,
+    view,
+  );
   const locked = busy || starting || job?.status === "running";
   const me = session?.user;
   const signed = !!me;
@@ -143,7 +166,7 @@ export function useStudio(roomId: string) {
     const id = room.id;
     const uploads = Array.from(files);
     await run(async () => {
-      for (const file of uploads) {
+      await forEachInOrder(uploads, async (file) => {
         // Compression re-encodes through a canvas and drops EXIF; read the lens first.
         const focal =
           kind === "room" && file.type === "image/jpeg"
@@ -166,7 +189,7 @@ export function useStudio(roomId: string) {
           setBaseId((p) => p || r.assets.find((a) => a.kind === "room")?.id || "");
           if (id === currentRoom.current) setView("photo");
         }
-      }
+      });
       setModal(null);
     });
   }
@@ -318,6 +341,7 @@ export function useStudio(roomId: string) {
     });
   }
   const generationMutation = useMutation({
+    onSuccess: ({ jobId }) => seedWatch(jobId),
     mutationFn: (body: unknown) => api<{ jobId: string }>(studioUrls.generation, json(body)),
   });
   function seedWatch(jobId: string) {
@@ -348,7 +372,7 @@ export function useStudio(roomId: string) {
     try {
       await queryClient.cancelQueries({ queryKey: generationOptions().queryKey });
       const photoLess = mode === "freestyle" || (refine && !!active && !active.baseId);
-      const r = await generationMutation.mutateAsync({
+      await generationMutation.mutateAsync({
         roomId: room.id,
         baseId: photoLess ? undefined : base?.id,
         notes: getDraft().notes,
@@ -365,7 +389,6 @@ export function useStudio(roomId: string) {
         roomGuide: options?.roomGuide,
         imageSettings,
       });
-      await seedWatch(r.jobId);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Generation failed.");
     } finally {
@@ -378,12 +401,11 @@ export function useStudio(roomId: string) {
     setError("");
     try {
       await queryClient.cancelQueries({ queryKey: generationOptions().queryKey });
-      const r = await generationMutation.mutateAsync({
+      await generationMutation.mutateAsync({
         roomId: room.id,
         designId: design.id,
         final: true,
       });
-      await seedWatch(r.jobId);
     } catch (e) {
       setError(e instanceof Error ? e.message : "The final render failed.");
     } finally {

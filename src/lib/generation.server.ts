@@ -1,3 +1,4 @@
+import { forEachInOrder } from "./for-each-in-order";
 import { ENV } from "varlock/env";
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateImage } from "ai";
@@ -11,6 +12,7 @@ import {
   releaseGeneration,
   load,
   save,
+  writeObject,
   ownerPrefix,
   remove,
 } from "./storage.server";
@@ -32,6 +34,11 @@ import type { Design, Asset } from "./types";
 import type { z } from "zod";
 function mediaType(key: string) {
   return key.endsWith(".png") ? "image/png" : key.endsWith(".webp") ? "image/webp" : "image/jpeg";
+}
+async function loadReference(key: string) {
+  const bytes = await load(key);
+  if (!bytes) throw new Error("A reference image is missing. Please upload it again.");
+  return bytes;
 }
 /** Prompts are kept beside the image, not in rooms.json, which every poll re-reads. */
 const promptKeyFor = (designKey: string) => designKey.replace(/\.png$/, "-prompt.txt");
@@ -75,7 +82,7 @@ async function persistDesigns(
   blobs: { key: string; bytes: Uint8Array; type: string }[],
 ) {
   try {
-    for (const blob of blobs) await save(blob.key, blob.bytes, blob.type);
+    for (const blob of blobs) writeObject(blob.key, blob.bytes, blob.type);
     const target = await mutateRooms(owner, (latest) => {
       const target = latest.find((r) => r.id === roomId);
       if (!target) throw new Error("Room was removed during generation.");
@@ -138,12 +145,7 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
       [...ordered.map((a) => a.key), ...(previous ? [previous.key] : [])],
       guide?.image.byteLength,
     );
-    images = [];
-    for (const asset of ordered) {
-      const bytes = await load(asset.key);
-      if (!bytes) throw new Error("A reference image is missing. Please upload it again.");
-      images.push(bytes);
-    }
+    images = await Promise.all(ordered.map((asset) => loadReference(asset.key)));
     if (guide) images.unshift(guide.image);
     await mutateRooms(u.sub, (latest) => {
       const target = latest.find((r) => r.id === room.id);
@@ -222,7 +224,7 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
       // Variations share one prompt: stored once, after every image succeeds.
       const promptKey = `${ownerPrefix(u.sub)}${room.id}/${crypto.randomUUID()}-prompt.txt`;
       try {
-        for (let index = 0; index < count; index++) {
+        await forEachInOrder(Array.from({ length: count }), async () => {
           const signal = AbortSignal.any([deadline, AbortSignal.timeout(270_000)]);
           // Scope each response to one iteration and save it before requesting the next.
           const result = await retryImageRequest(
@@ -276,7 +278,7 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
             await save(design.guide.key, guide.image, "image/jpeg");
             await save(design.guide.layoutKey, guide.snapshot, "application/json");
           }
-        }
+        });
         await save(promptKey, prompt, "text/plain");
         const target = await mutateRooms(u.sub, (latest) => {
           const target = latest.find((r) => r.id === room.id);
@@ -410,7 +412,7 @@ export async function startEditGeneration(
   const type = mediaType(source.key);
   let sourceBytes!: Uint8Array;
   let size!: string;
-  const refBytes: { bytes: Uint8Array; type: string }[] = [];
+  let refBytes!: { bytes: Uint8Array; type: string }[];
   const { job, releaseWork } = await admitJob(owner, room.id, 300_000, async () => {
     assertImageBudget([source.key, ...references.map((r) => r.key)], input.mask.byteLength);
     const loaded = await load(source.key);
@@ -423,11 +425,12 @@ export async function startEditGeneration(
       throw new Error("The mask must be a PNG with the same dimensions as the design.");
     // The mask only matches at the source's exact size.
     size = `${dims.width}x${dims.height}`;
-    for (const ref of references) {
-      const bytes = await load(ref.key);
-      if (!bytes) throw new Error("A reference image is missing. Please upload it again.");
-      refBytes.push({ bytes, type: mediaType(ref.key) });
-    }
+    refBytes = await Promise.all(
+      references.map(async (ref) => ({
+        bytes: await loadReference(ref.key),
+        type: mediaType(ref.key),
+      })),
+    );
   });
   void settleGeneration(
     owner,

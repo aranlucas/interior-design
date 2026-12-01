@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useHydrated } from "@tanstack/react-router";
 import { LoaderCircle } from "lucide-react";
 import { useStudio } from "../hooks/use-studio";
 import { RoomTypes } from "./studio-controls";
@@ -7,8 +7,7 @@ import { StudioStage } from "./studio-stage";
 import { DesignPanel } from "./design-panel";
 import { StudioDialogs } from "./studio-dialogs";
 export function Studio({ roomId = "" }: { roomId?: string }) {
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
+  const hydrated = useHydrated();
   const state = useStudio(roomId);
   const { session, busy, room, signed, create } = state;
   return (
