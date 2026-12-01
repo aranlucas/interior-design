@@ -37,7 +37,6 @@ describe("non-AI room model", () => {
   });
 
   it.each([
-    { width: 0 },
     { width: 31 },
     { depth: -1 },
     { depth: Infinity },

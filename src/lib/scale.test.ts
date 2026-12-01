@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { parseDimensions, parseRoomMeasurements, scaleNotes } from "./scale";
 
 describe("parseDimensions", () => {
-  it("reads positional metric triples", () => {
+  it("reads positional dimensions in metric and imperial units", () => {
     expect(parseDimensions("211 × 88 × 83 cm")).toEqual({
       widthCm: 211,
       depthCm: 88,
@@ -14,6 +14,7 @@ describe("parseDimensions", () => {
       heightCm: 8.3,
     });
     expect(parseDimensions("200x90 cm")).toEqual({ widthCm: 200, depthCm: 90 });
+    expect(parseDimensions("18 × 24 inches")).toEqual({ widthCm: 45.7, depthCm: 61 });
     expect(parseDimensions("300 cm wide")).toEqual({ widthCm: 300 });
   });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { applyWatchedJob, observeJob } from "./watched-job";
+import { applyWatchedJob } from "./watched-job";
 import { generationInterval } from "./studio-queries";
 import type { GenerationJob, Room } from "./types";
 const job = (id: string, status: GenerationJob["status"]): GenerationJob => ({
@@ -12,15 +12,6 @@ const job = (id: string, status: GenerationJob["status"]): GenerationJob => ({
   createdAt: "",
   updatedAt: "",
 });
-describe("generation jobs watched by this tab", () => {
-  it("handles failure of a started job but ignores unrelated terminal jobs", () => {
-    expect(observeJob("a", job("b", "failed")).act).toBe(false);
-    expect(observeJob("a", null).act).toBe(false);
-    expect(observeJob("a", job("a", "failed"))).toEqual({ watching: undefined, act: true });
-    expect(observeJob("a", job("b", "running"))).toEqual({ watching: "b", act: false });
-  });
-});
-
 describe("applying committed job results", () => {
   const room: Room = {
     id: "room",
@@ -80,7 +71,10 @@ describe("applying committed job results", () => {
   it("reports watched failures once and stops polling terminal or absent jobs", async () => {
     const watching = { current: "a" as string | undefined };
     const handlers = actions();
-    const result = { job: { ...job("a", "failed"), error: "Provider failed" } };
+    await applyWatchedJob(watching, { job: job("b", "running") }, handlers);
+    await applyWatchedJob(watching, { job: job("a", "failed") }, handlers);
+    await applyWatchedJob(watching, { job: null }, handlers);
+    const result = { job: { ...job("b", "failed"), error: "Provider failed" } };
     await applyWatchedJob(watching, result, handlers);
     await applyWatchedJob(watching, result, handlers);
     expect(handlers.onError).toHaveBeenCalledExactlyOnceWith("Provider failed");
