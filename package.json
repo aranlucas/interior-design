@@ -13,7 +13,8 @@
     "lint": "oxlint",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
-    "test:e2e": "e2e run --reporter list,junit"
+    "test:e2e": "e2e run --reporter list,junit",
+    "test:e2e:install": "node scripts/install-e2e-browser.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai": "4.0.109",

@@ -50,7 +50,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
-      - run: npm exec -- e2e-web install chromium --with-deps
+      - run: npm run test:e2e:install
       - run: npm run test:e2e
       - name: Upload browser evidence and server log
         if: always()
