@@ -32,6 +32,8 @@ test("creates, autosaves, renames and permanently deletes a room", async ({
   });
   await screen.getByRole("button", "Delete room Quiet bedroom", { exact: true }).tap();
   await expect(screen.getByRole("heading", "New room", { exact: true })).toBeVisible();
+  // The empty state can render optimistically before the delete and redirect finish.
+  await expect(browser).toHaveURL(`${app.baseUrl}/rooms`);
   await browser.reload();
   await expect(screen.getByRole("heading", "New room", { exact: true })).toBeVisible();
   await expect(screen.getByRole("combobox", "Room", { exact: true })).toHaveCount(0);
