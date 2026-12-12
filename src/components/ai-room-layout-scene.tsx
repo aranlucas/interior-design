@@ -1,5 +1,5 @@
 import { useAiRoomView, type Selection } from "../hooks/use-ai-room-view";
-import { useState } from "react";
+import { useReducer, useState } from "react";
 import {
   Camera,
   FlipHorizontal2,
@@ -19,6 +19,11 @@ import {
   wallLength,
   type AiRoomLayout,
 } from "../lib/ai-room-layout";
+import {
+  initialLayoutDraft,
+  reduceLayoutDraft,
+  type LayoutDraftAction,
+} from "../lib/ai-room-layout-draft";
 import { parseDimensions } from "../lib/scale";
 import type { RoomGuide } from "../lib/room-guide";
 
@@ -43,12 +48,12 @@ export function AiRoomLayoutScene({
   onGenerate: (guide: RoomGuide, placedAssetIds: string[]) => void;
   onSave: (layout: AiRoomLayout) => Promise<void>;
 }) {
-  const [draft, setDraft] = useState(layout);
-  const [savedLayout, setSavedLayout] = useState(layout);
-  if (savedLayout !== layout) {
-    setSavedLayout(layout);
-    setDraft(layout);
-  }
+  const [{ saved, draft, previous }, setDraft] = useReducer(
+    reduceLayoutDraft,
+    layout,
+    initialLayoutDraft,
+  );
+  if (saved !== layout) setDraft(layout);
   const dirty = draft !== layout;
   const [inferred, setInferred] = useState(true),
     [fixtures, setFixtures] = useState(true),
@@ -168,6 +173,7 @@ export function AiRoomLayoutScene({
         layout={layout}
         draft={draft}
         setDraft={setDraft}
+        canUndo={!!previous}
         editing={editing}
         setEditing={setEditing}
         selection={selection}
@@ -204,7 +210,8 @@ export function AiRoomLayoutScene({
 type EditorProps = {
   layout: AiRoomLayout;
   draft: AiRoomLayout;
-  setDraft: React.Dispatch<React.SetStateAction<AiRoomLayout>>;
+  setDraft: React.Dispatch<LayoutDraftAction>;
+  canUndo: boolean;
   editing: boolean;
   setEditing: React.Dispatch<React.SetStateAction<boolean>>;
   selection?: Selection;
@@ -217,6 +224,7 @@ function LayoutEditor({
   layout,
   draft,
   setDraft,
+  canUndo,
   editing,
   setEditing,
   selection,
@@ -236,6 +244,12 @@ function LayoutEditor({
     (selection.collection === "fixtures"
       ? draft.fixtures[selection.index]
       : draft.products?.[selection.index]);
+  function restoreDraft(target: "undo" | AiRoomLayout) {
+    // An index can refer to a different item after restoring removed furniture.
+    setSelection(undefined);
+    setSaveError("");
+    setDraft(target);
+  }
   function edit(change: (next: AiRoomLayout) => void) {
     setDraft((current) => {
       const next = structuredClone(current);
@@ -412,7 +426,12 @@ function LayoutEditor({
           <button className="button primary" disabled={saving} onClick={() => void save()}>
             {saving ? "Saving…" : "Save layout edits"}
           </button>
-          <button className="button ghost" disabled={saving} onClick={() => setDraft(layout)}>
+          {canUndo && (
+            <button className="button ghost" disabled={saving} onClick={() => restoreDraft("undo")}>
+              Undo
+            </button>
+          )}
+          <button className="button ghost" disabled={saving} onClick={() => restoreDraft(layout)}>
             Discard
           </button>
           {saveError && (
