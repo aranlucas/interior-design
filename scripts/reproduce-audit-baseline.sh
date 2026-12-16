@@ -3,7 +3,7 @@
 set -euo pipefail
 mkdir -p .audit-evidence
 backup=$(mktemp -d)
-files=(src/lib/auth.server.ts src/lib/storage.server.ts)
+files=(src/lib/auth.server.ts src/lib/storage.server.ts src/lib/auth-recovery.test.ts)
 restore() {
   for file in "${files[@]}"; do cp "$backup/$(basename "$file")" "$file"; done
   rm -rf "$backup"
@@ -11,7 +11,10 @@ restore() {
 trap restore EXIT
 for file in "${files[@]}"; do
   cp "$file" "$backup/$(basename "$file")"
-  git show ad1c209aaa74a02be1fdd027ae44f20d2d6f8a60:"$file" > "$file"
+  revision=ad1c209aaa74a02be1fdd027ae44f20d2d6f8a60
+  # Exercise the historical client with its original mocked discovery regression.
+  if [[ "$file" == src/lib/auth-recovery.test.ts ]]; then revision=0bcb465f212a587722025640fcb3b57dcdeeadd1; fi
+  git show "$revision:$file" > "$file"
 done
 set +e
 npm exec -- vitest run src/lib/auth-recovery.test.ts src/lib/generation-admission.test.ts --reporter=json --outputFile=.audit-evidence/baseline.json > .audit-evidence/baseline.log 2>&1

@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { login, callback, setCookie, sameOrigin } from "../../../lib/auth.server";
+import { login, callback, logout } from "../../../lib/auth.server";
 import { handle } from "../../../lib/http.server";
 export const Route = createFileRoute("/api/auth/$")({
   server: {
@@ -7,19 +7,15 @@ export const Route = createFileRoute("/api/auth/$")({
       GET: ({ request }) =>
         handle(async () => {
           const path = new URL(request.url).pathname;
-          if (path.endsWith("/login")) return login();
-          if (path.endsWith("/callback")) return callback(request);
+          if (path === "/api/auth/login") return login();
+          if (path === "/api/auth/callback/sidequest") return callback(request);
           return new Response("Not found", { status: 404 });
         }),
       POST: ({ request }) =>
         handle(async () => {
-          sameOrigin(request);
-          if (!new URL(request.url).pathname.endsWith("/logout"))
+          if (new URL(request.url).pathname !== "/api/auth/logout")
             return new Response("Not found", { status: 404 });
-          return new Response(null, {
-            status: 200,
-            headers: { "Set-Cookie": setCookie("roomform_session", "", 0) },
-          });
+          return logout(request);
         }),
     },
   },

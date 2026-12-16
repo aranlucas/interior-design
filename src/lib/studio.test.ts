@@ -4,12 +4,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { designInput, roomName, roomUpdate } from "./validation";
-import { seal, unseal, user, authorizationRedirect } from "./auth.server";
+import { user, authorizationRedirect } from "./auth.server";
+import { configureAuth, signedRequest } from "./mock-oidc";
 const dir = mkdtempSync(join(tmpdir(), "roomform-"));
 beforeAll(() => {
   process.env.DATA_DIR = dir;
   process.env.ALLOWED_USER_SUBS = "a";
-  process.env.SESSION_SECRET = "test-session-secret-with-at-least-32-characters";
+  configureAuth();
   process.env.ROOMFORM_LOCAL = "false";
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -51,14 +52,14 @@ describe("private studio", () => {
     expect(s.claimGeneration("a")).toBe(true);
   });
   it("rejects tampered or expired sessions and authenticates a valid identity", async () => {
-    const token = await seal({ sub: "a", name: "Alex" });
-    expect(await unseal(token.slice(0, -8) + "tampered")).toBeNull();
-    expect(await unseal(await seal({ sub: "a" }, "-1s"))).toBeNull();
-    expect(
-      await user(
-        new Request("http://localhost", { headers: { cookie: `roomform_session=${token}` } }),
-      ),
-    ).toEqual({ sub: "a", name: "Alex", email: undefined });
+    const request = await signedRequest("a");
+    vi.unstubAllGlobals();
+    expect(await user(request)).toMatchObject({ sub: "a", name: "Designer One" });
+    const cookie = request.headers.get("cookie")!.replace(/session_token=./, "session_token=xx");
+    expect(await user(new Request(request, { headers: { cookie } }))).toBeNull();
+    const { db } = await import("./storage.server");
+    db().exec("UPDATE session SET expiresAt='2000-01-01T00:00:00.000Z'");
+    expect(await user(request)).toBeNull();
     expect(await user(new Request("http://localhost"))).toBeNull();
   });
   it("switches directives per design mode", () => {

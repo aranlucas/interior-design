@@ -7,7 +7,7 @@ import type { GenerationJob, Room } from "./types";
 export const ownerPrefix = (sub: string) =>
   `users/${createHash("sha256").update(sub).digest("hex")}/`;
 let database: DatabaseSync | undefined;
-function db() {
+export function db() {
   if (database) return database;
   const directory = ENV.DATA_DIR || ".data";
   mkdirSync(directory, { recursive: true });
