@@ -8,7 +8,7 @@ vi.mock("varlock/env", () => ({
       get(_target, key) {
         if (typeof key !== "string") return undefined;
         const value = process.env[key];
-        return key === "DEV_AUTH_BYPASS" || key === "ROOMFORM_LOCAL" ? value === "true" : value;
+        return key === "ROOMFORM_LOCAL" ? value === "true" : value;
       },
     },
   ),

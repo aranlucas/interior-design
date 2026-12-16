@@ -4,7 +4,8 @@ import { login } from "./auth.server";
 
 vi.mock("openid-client", () => ({
   discovery: vi.fn(),
-  None: vi.fn(),
+  enableNonRepudiationChecks: vi.fn(),
+  ClientSecretBasic: vi.fn(),
   randomPKCECodeVerifier: () => "verifier",
   randomState: () => "state",
   calculatePKCECodeChallenge: async () => "challenge",
@@ -18,7 +19,7 @@ afterEach(() => {
 // A temporary issuer outage must not require restarting the app to sign in.
 it("retries failed discovery and caches successful discovery for later logins", async () => {
   vi.stubEnv("AUTH_CLIENT_ID", "test-client");
-  vi.stubEnv("AUTH_CLIENT_SECRET", "");
+  vi.stubEnv("AUTH_CLIENT_SECRET", "testsecret");
   vi.stubEnv("APP_URL", "https://roomform.example");
   vi.stubEnv("SESSION_SECRET", "test-session-secret-with-at-least-32-characters");
   vi.stubGlobal(
