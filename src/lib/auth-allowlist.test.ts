@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import * as oidc from "openid-client";
+import type * as oidc from "openid-client";
 import { callback, seal, unseal } from "./auth.server";
+
+const fetchUserInfo = vi.hoisted(() =>
+  vi.fn<(...args: Parameters<typeof oidc.fetchUserInfo>) => Promise<oidc.UserInfoResponse>>(),
+);
 
 vi.mock("openid-client", () => ({
   discovery: vi.fn(async () => ({})),
@@ -10,7 +14,7 @@ vi.mock("openid-client", () => ({
     access_token: "access-token",
     claims: () => ({ sub: "shared-auth-user" }),
   })),
-  fetchUserInfo: vi.fn(),
+  fetchUserInfo,
 }));
 beforeEach(() => {
   vi.stubEnv("AUTH_CLIENT_ID", "test-client");
@@ -23,7 +27,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 // The shared Auth service returns email claims from UserInfo for whoever signed in there.
 async function signIn(profile: Omit<oidc.UserInfoResponse, "sub">) {
-  vi.mocked(oidc.fetchUserInfo).mockResolvedValueOnce({ sub: "shared-auth-user", ...profile });
+  fetchUserInfo.mockResolvedValueOnce({ sub: "shared-auth-user", ...profile });
   const login = await seal({ verifier: "verifier", state: "state", nonce: "nonce" }, "10m");
   return callback(
     new Request("https://roomform.example/api/auth/callback?code=code&state=state", {
