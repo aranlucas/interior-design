@@ -4,6 +4,7 @@ import { login } from "./auth.server";
 
 vi.mock("openid-client", () => ({
   discovery: vi.fn(),
+  enableNonRepudiationChecks: vi.fn(),
   None: vi.fn(),
   randomPKCECodeVerifier: () => "verifier",
   randomState: () => "state",

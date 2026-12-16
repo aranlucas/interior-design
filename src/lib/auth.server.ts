@@ -3,9 +3,9 @@ import * as oidc from "openid-client";
 import { EncryptJWT, jwtDecrypt } from "jose";
 import { createHash, randomBytes } from "node:crypto";
 import type { User } from "./types";
-const issuer = () => ENV.AUTH_ISSUER || "https://auth.aranlucas.workers.dev/api/auth";
+const issuer = "https://auth.aranlucas.workers.dev/api/auth";
 export const devBypass = () =>
-  ENV.DEV_AUTH_BYPASS === true && ENV.NODE_ENV !== "production" && !ENV.VERCEL;
+  ENV.ROOMFORM_LOCAL === true && ENV.NODE_ENV !== "production" && !ENV.VERCEL;
 function key() {
   const secret = ENV.SESSION_SECRET;
   if (!secret || secret.length < 32)
@@ -45,7 +45,7 @@ export async function unseal(token?: string) {
 export async function user(req: Request): Promise<User | null> {
   if (devBypass()) return { sub: "local-studio", name: "Local studio" };
   const p = await unseal(cookie(req, "roomform_session"));
-  if (!p || typeof p.sub !== "string") return null;
+  if (!p || typeof p.sub !== "string" || !subjectAllowed(p.sub)) return null;
   return {
     sub: p.sub,
     name: typeof p.name === "string" ? p.name : "Designer",
@@ -61,23 +61,8 @@ export function sameOrigin(req: Request) {
   if (req.headers.get("origin") !== appUrl())
     throw new Response("Origin not allowed.", { status: 403 });
 }
-/**
- * The shared Auth service lets anyone sign up, so only verified emails listed in
- * AUTH_ALLOWED_EMAILS (comma or space separated, any case) may use this app. An empty list admits
- * nobody.
- */
-export function emailAllowed(profile: { email?: string; email_verified?: boolean }) {
-  const allowed = new Set(
-    (ENV.AUTH_ALLOWED_EMAILS ?? "")
-      .split(/[\s,]+/)
-      .filter(Boolean)
-      .map((email) => email.toLowerCase()),
-  );
-  return (
-    profile.email_verified === true &&
-    !!profile.email &&
-    allowed.has(profile.email.trim().toLowerCase())
-  );
+function subjectAllowed(sub: string) {
+  return !!sub && (ENV.ALLOWED_USER_SUBS ?? "").split(/[\s,]+/).includes(sub);
 }
 let discovery: Promise<oidc.Configuration> | undefined;
 function config() {
@@ -85,10 +70,11 @@ function config() {
     throw new Error("Register this app with your Auth service and set AUTH_CLIENT_ID.");
   return (discovery ??= oidc
     .discovery(
-      new URL(`${issuer()}/.well-known/openid-configuration`),
+      new URL(issuer),
       ENV.AUTH_CLIENT_ID,
-      ENV.AUTH_CLIENT_SECRET || undefined,
+      { client_secret: ENV.AUTH_CLIENT_SECRET || undefined, id_token_signed_response_alg: "RS256" },
       ENV.AUTH_CLIENT_SECRET ? oidc.ClientSecretBasic(ENV.AUTH_CLIENT_SECRET) : oidc.None(),
+      { execute: [oidc.enableNonRepudiationChecks] },
     )
     .catch((error) => {
       discovery = undefined;
@@ -137,11 +123,9 @@ export async function callback(req: Request) {
   });
   const claims = tokens.claims();
   if (!claims?.sub) throw new Error("Auth did not return an identity.");
-  // Better Auth's OAuth provider returns email and profile claims from UserInfo, not the ID token.
-  const profile = await oidc.fetchUserInfo(c, tokens.access_token, claims.sub);
-  if (!emailAllowed(profile))
+  if (!subjectAllowed(claims.sub))
     return new Response(
-      "This account is not allowed to use Roomform. Ask the owner to add your verified email.",
+      "This account is not allowed to use Roomform. Ask the owner to allow your shared Auth user ID.",
       {
         status: 403,
         headers: {
@@ -155,7 +139,7 @@ export async function callback(req: Request) {
     "Set-Cookie",
     setCookie(
       "roomform_session",
-      await seal({ sub: claims.sub, name: profile.name, email: profile.email }),
+      await seal({ sub: claims.sub, name: claims.name, email: claims.email }),
       604800,
     ),
   );

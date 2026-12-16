@@ -8,8 +8,9 @@ import { seal, unseal, user, authorizationRedirect } from "./auth.server";
 const dir = mkdtempSync(join(tmpdir(), "roomform-"));
 beforeAll(() => {
   process.env.DATA_DIR = dir;
+  process.env.ALLOWED_USER_SUBS = "a";
   process.env.SESSION_SECRET = "test-session-secret-with-at-least-32-characters";
-  process.env.DEV_AUTH_BYPASS = "false";
+  process.env.ROOMFORM_LOCAL = "false";
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 describe("private studio", () => {

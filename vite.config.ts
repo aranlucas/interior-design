@@ -1,3 +1,4 @@
+import { checkLocalAuth } from "./src/lib/local-auth";
 import { defineConfig } from "vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import { nitro } from "nitro/vite";
@@ -9,6 +10,12 @@ export default defineConfig(({ command }) => {
   return {
     plugins: [
       varlockVitePlugin({ ssrInjectMode: "init-only" }),
+      local && {
+        name: "local-auth",
+        configResolved(config) {
+          checkLocalAuth(config.server.host, process.env);
+        },
+      },
       tanstackStart(),
       nitro({ preset: "node-server" }),
       react(),

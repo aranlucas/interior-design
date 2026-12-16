@@ -29,7 +29,8 @@ vi.mock("./studio-bootstrap", () => ({
 const directory = mkdtempSync(join(tmpdir(), "roomform-ssr-"));
 beforeAll(() => {
   vi.stubEnv("DATA_DIR", directory);
-  vi.stubEnv("DEV_AUTH_BYPASS", "false");
+  vi.stubEnv("ALLOWED_USER_SUBS", "alice bob summary-owner");
+  vi.stubEnv("ROOMFORM_LOCAL", "false");
   vi.stubEnv("SESSION_SECRET", "request-isolation-secret-at-least-32-characters");
 });
 afterAll(() => {
@@ -87,14 +88,14 @@ it("isolates concurrent authenticated requests and hydrates each user's first re
   }
 });
 it("keeps the local dev auth bypass working", async () => {
-  vi.stubEnv("DEV_AUTH_BYPASS", "true");
+  vi.stubEnv("ROOMFORM_LOCAL", "true");
   try {
     expect((await readStudio(new Request("http://localhost/"))).session).toMatchObject({
       local: true,
       user: { sub: "local-studio" },
     });
   } finally {
-    vi.stubEnv("DEV_AUTH_BYPASS", "false");
+    vi.stubEnv("ROOMFORM_LOCAL", "false");
   }
 });
 
