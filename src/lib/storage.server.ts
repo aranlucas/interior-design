@@ -18,6 +18,9 @@ function db() {
   database.exec(
     "CREATE TABLE IF NOT EXISTS generation_jobs (id TEXT PRIMARY KEY, owner TEXT NOT NULL, roomId TEXT NOT NULL, status TEXT NOT NULL, error TEXT, designId TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL); CREATE INDEX IF NOT EXISTS jobs_owner_created ON generation_jobs(owner, createdAt);",
   );
+  database.exec(
+    "CREATE TABLE IF NOT EXISTS generation_usage (owner TEXT NOT NULL, createdAt INTEGER NOT NULL, model TEXT NOT NULL, outputTokens INTEGER, costUsd REAL); CREATE INDEX IF NOT EXISTS usage_owner_created ON generation_usage(owner, createdAt);",
+  );
   // This app runs one replica. A new connection belongs to a new server process.
   database
     .prepare(
@@ -122,6 +125,29 @@ export async function deleteRoom(sub: string, roomId: string) {
     all.splice(index, 1);
     return true;
   });
+}
+/**
+ * Ledger of billed image calls, using the usage each design records. It is kept apart from
+ * designs so deleting work, or a job failing after some calls, cannot hide spend from the cap.
+ */
+export function recordUsage(
+  owner: string,
+  usage: { model: string; outputTokens?: number; outputCostUsd?: number },
+) {
+  db()
+    .prepare(
+      "INSERT INTO generation_usage (owner,createdAt,model,outputTokens,costUsd) VALUES (?,?,?,?,?)",
+    )
+    .run(owner, Date.now(), usage.model, usage.outputTokens ?? null, usage.outputCostUsd ?? null);
+}
+/** Recorded image cost since `since` (ms); calls without a known price add nothing. */
+export function spendSince(owner: string, since: number) {
+  const row = db()
+    .prepare(
+      "SELECT COALESCE(SUM(costUsd),0) AS total FROM generation_usage WHERE owner=? AND createdAt>=?",
+    )
+    .get(owner, since);
+  return Number(row?.total ?? 0);
 }
 
 export function createJob(owner: string, roomId: string): GenerationJob {

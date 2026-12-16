@@ -61,6 +61,24 @@ export function sameOrigin(req: Request) {
   if (req.headers.get("origin") !== appUrl())
     throw new Response("Origin not allowed.", { status: 403 });
 }
+/**
+ * The shared Auth service lets anyone sign up, so only verified emails listed in
+ * AUTH_ALLOWED_EMAILS (comma or space separated, any case) may use this app. An empty list admits
+ * nobody.
+ */
+export function emailAllowed(profile: { email?: string; email_verified?: boolean }) {
+  const allowed = new Set(
+    (ENV.AUTH_ALLOWED_EMAILS ?? "")
+      .split(/[\s,]+/)
+      .filter(Boolean)
+      .map((email) => email.toLowerCase()),
+  );
+  return (
+    profile.email_verified === true &&
+    !!profile.email &&
+    allowed.has(profile.email.trim().toLowerCase())
+  );
+}
 let discovery: Promise<oidc.Configuration> | undefined;
 function config() {
   if (!ENV.AUTH_CLIENT_ID)
@@ -110,7 +128,8 @@ export async function callback(req: Request) {
   const url = new URL(req.url);
   const canonical = new URL(`${appUrl()}/api/auth/callback`);
   canonical.search = url.search;
-  const tokens = await oidc.authorizationCodeGrant(await config(), canonical, {
+  const c = await config();
+  const tokens = await oidc.authorizationCodeGrant(c, canonical, {
     pkceCodeVerifier: p.verifier,
     expectedState: p.state,
     expectedNonce: p.nonce,
@@ -118,12 +137,25 @@ export async function callback(req: Request) {
   });
   const claims = tokens.claims();
   if (!claims?.sub) throw new Error("Auth did not return an identity.");
+  // Better Auth's OAuth provider returns email and profile claims from UserInfo, not the ID token.
+  const profile = await oidc.fetchUserInfo(c, tokens.access_token, claims.sub);
+  if (!emailAllowed(profile))
+    return new Response(
+      "This account is not allowed to use Roomform. Ask the owner to add your verified email.",
+      {
+        status: 403,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Set-Cookie": setCookie("roomform_login", "", 0),
+        },
+      },
+    );
   const headers = new Headers({ Location: "/" });
   headers.append(
     "Set-Cookie",
     setCookie(
       "roomform_session",
-      await seal({ sub: claims.sub, name: claims.name, email: claims.email }),
+      await seal({ sub: claims.sub, name: profile.name, email: profile.email }),
       604800,
     ),
   );
