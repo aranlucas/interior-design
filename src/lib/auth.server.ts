@@ -1,3 +1,4 @@
+import ipaddr from "ipaddr.js";
 import { ENV } from "varlock/env";
 import * as oidc from "openid-client";
 import { EncryptJWT, jwtDecrypt } from "jose";
@@ -24,6 +25,18 @@ export const appUrl = () => {
   if (!ENV.APP_URL) throw new Error("APP_URL is not configured.");
   return new URL(ENV.APP_URL).origin;
 };
+export function callbackUrl() {
+  const url = new URL("/api/auth/callback", appUrl());
+  const host = url.hostname.replace(/^\[|\]$|\.$/g, "");
+  if (
+    url.protocol !== "https:" ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    (ipaddr.isValid(host) && ipaddr.process(host).range() === "loopback")
+  )
+    throw new Error("Shared Auth requires a non-loopback HTTPS origin for APP_URL.");
+  return url;
+}
 export function setCookie(name: string, value: string, age: number) {
   return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${appUrl().startsWith("https:") ? "; Secure" : ""}`;
 }
@@ -68,12 +81,14 @@ let discovery: Promise<oidc.Configuration> | undefined;
 function config() {
   if (!ENV.AUTH_CLIENT_ID)
     throw new Error("Register this app with your Auth service and set AUTH_CLIENT_ID.");
+  if (!ENV.AUTH_CLIENT_SECRET)
+    throw new Error("Set AUTH_CLIENT_SECRET for the shared Auth web client.");
   return (discovery ??= oidc
     .discovery(
       new URL(issuer),
       ENV.AUTH_CLIENT_ID,
-      { client_secret: ENV.AUTH_CLIENT_SECRET || undefined, id_token_signed_response_alg: "RS256" },
-      ENV.AUTH_CLIENT_SECRET ? oidc.ClientSecretBasic(ENV.AUTH_CLIENT_SECRET) : oidc.None(),
+      { id_token_signed_response_alg: "RS256" },
+      oidc.ClientSecretBasic(ENV.AUTH_CLIENT_SECRET),
       { execute: [oidc.enableNonRepudiationChecks] },
     )
     .catch((error) => {
@@ -82,12 +97,13 @@ function config() {
     }));
 }
 export async function login() {
+  const redirect = callbackUrl();
   const c = await config();
   const verifier = oidc.randomPKCECodeVerifier();
   const state = oidc.randomState();
   const nonce = randomBytes(24).toString("hex");
   const url = oidc.buildAuthorizationUrl(c, {
-    redirect_uri: `${appUrl()}/api/auth/callback`,
+    redirect_uri: redirect.href,
     scope: "openid profile email",
     code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
     code_challenge_method: "S256",
@@ -112,7 +128,7 @@ export async function callback(req: Request) {
   )
     throw new Error("Login expired. Please sign in again.");
   const url = new URL(req.url);
-  const canonical = new URL(`${appUrl()}/api/auth/callback`);
+  const canonical = callbackUrl();
   canonical.search = url.search;
   const c = await config();
   const tokens = await oidc.authorizationCodeGrant(c, canonical, {
@@ -134,12 +150,13 @@ export async function callback(req: Request) {
         },
       },
     );
+  const profile = await oidc.fetchUserInfo(c, tokens.access_token, claims.sub);
   const headers = new Headers({ Location: "/" });
   headers.append(
     "Set-Cookie",
     setCookie(
       "roomform_session",
-      await seal({ sub: claims.sub, name: claims.name, email: claims.email }),
+      await seal({ sub: claims.sub, name: profile.name, email: profile.email }),
       604800,
     ),
   );
