@@ -11,7 +11,7 @@ import { createElement } from "react";
 import { DbProvider, HydrationBoundary, useLiveQuery } from "@tanstack/react-db";
 import { createStudioData, preloadStudio, studioRoomsQuery } from "./studio-data";
 import { readStudio, readStudioRoom } from "./studio-bootstrap.server";
-import { seal } from "./auth.server";
+import { configureAuth, signedRequest } from "./mock-oidc";
 import * as storage from "./storage.server";
 import { saveRooms } from "./storage.server";
 import { studioKeys } from "./studio-queries";
@@ -31,10 +31,11 @@ beforeAll(() => {
   vi.stubEnv("DATA_DIR", directory);
   vi.stubEnv("ALLOWED_USER_SUBS", "alice bob summary-owner");
   vi.stubEnv("ROOMFORM_LOCAL", "false");
-  vi.stubEnv("SESSION_SECRET", "request-isolation-secret-at-least-32-characters");
+  configureAuth();
 });
 afterAll(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   rmSync(directory, { recursive: true, force: true });
 });
 const room = (id: string): Room => ({
@@ -54,12 +55,12 @@ function RoomNames() {
 it("isolates concurrent authenticated requests and hydrates each user's first render without network calls", async () => {
   await saveRooms("alice", [room("alice-room")]);
   await saveRooms("bob", [room("bob-room")]);
+  const identities = [
+    { sub: "alice", request: await signedRequest("alice") },
+    { sub: "bob", request: await signedRequest("bob") },
+  ];
   const requests = await Promise.all(
-    ["alice", "bob"].map(async (sub) => {
-      const token = await seal({ sub, name: sub });
-      const request = new Request("https://roomform.test/", {
-        headers: { cookie: `roomform_session=${token}` },
-      });
+    identities.map(async ({ sub, request }) => {
       const client = new QueryClient();
       const data = createStudioData(client);
       const initial = await readStudio(request);
@@ -120,10 +121,7 @@ it("renders the actual signed-out route as a sign-in card without rooms", async 
 });
 
 it("returns picker summaries without room details and enforces detail ownership", async () => {
-  const token = await seal({ sub: "summary-owner" });
-  const request = new Request("https://roomform.test/", {
-    headers: { cookie: `roomform_session=${token}` },
-  });
+  const request = await signedRequest("summary-owner");
   const full = { ...room("summary-room"), notes: "Private brief", measurements: "4 x 3 m" };
   await saveRooms("summary-owner", [full]);
   const initial = await readStudio(request);

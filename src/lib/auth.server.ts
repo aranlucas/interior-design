@@ -1,32 +1,19 @@
 import ipaddr from "ipaddr.js";
 import { ENV } from "varlock/env";
-import * as oidc from "openid-client";
-import { EncryptJWT, jwtDecrypt } from "jose";
-import { createHash, randomBytes } from "node:crypto";
+import { betterAuth } from "better-auth";
+import { createRemoteJWKSet } from "jose";
+import { db } from "./storage.server";
+import { betterAuthMigration } from "./migrations/better-auth";
+import { issuer, providerId, subjectAllowed, upstreamAuth } from "./upstream-auth.server";
 import type { User } from "./types";
-const issuer = "https://auth.aranlucas.workers.dev/api/auth";
 export const devBypass = () =>
   ENV.ROOMFORM_LOCAL === true && ENV.NODE_ENV !== "production" && !ENV.VERCEL;
-function key() {
-  const secret = ENV.SESSION_SECRET;
-  if (!secret || secret.length < 32)
-    throw new Error("Set SESSION_SECRET to at least 32 random characters.");
-  return createHash("sha256").update(secret).digest();
-}
-export function cookie(req: Request, name: string) {
-  return req.headers
-    .get("cookie")
-    ?.split(";")
-    .map((v) => v.trim())
-    .find((v) => v.startsWith(`${name}=`))
-    ?.slice(name.length + 1);
-}
 export const appUrl = () => {
   if (!ENV.APP_URL) throw new Error("APP_URL is not configured.");
   return new URL(ENV.APP_URL).origin;
 };
 export function callbackUrl() {
-  const url = new URL("/api/auth/callback", appUrl());
+  const url = new URL("/api/auth/callback/" + providerId, appUrl());
   const host = url.hostname.replace(/^\[|\]$|\.$/g, "");
   if (
     url.protocol !== "https:" ||
@@ -37,33 +24,54 @@ export function callbackUrl() {
     throw new Error("Shared Auth requires a non-loopback HTTPS origin for APP_URL.");
   return url;
 }
-export function setCookie(name: string, value: string, age: number) {
-  return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${appUrl().startsWith("https:") ? "; Secure" : ""}`;
+
+async function createAuth() {
+  const baseURL = callbackUrl().origin;
+  const secret = ENV.SESSION_SECRET;
+  if (!secret || secret.length < 32)
+    throw new Error("Set SESSION_SECRET to at least 32 random characters.");
+  const upstream = upstreamAuth();
+  const database = db();
+  database.exec(betterAuthMigration);
+  const auth = betterAuth({
+    appName: "Roomform",
+    baseURL,
+    secret,
+    database,
+    emailAndPassword: { enabled: false },
+    account: { encryptOAuthTokens: true, accountLinking: { enabled: false } },
+    session: { expiresIn: 604800, disableSessionRefresh: true },
+    plugins: [upstream],
+  });
+  // Narrow discovery's defaults before Better Auth handles any requests.
+  const provider = (await auth.$context).socialProviders.find((p) => p.id === providerId);
+  if (!provider?.idToken || provider.issuer !== issuer || !provider.requiresIdTokenNonce)
+    throw new Error("Shared Auth discovery failed or returned an unexpected issuer.");
+  provider.idToken = {
+    ...provider.idToken,
+    issuer,
+    algorithms: ["RS256"],
+    jwks: createRemoteJWKSet(new URL(issuer + "/jwks")),
+  };
+  return auth;
 }
-export async function seal(data: Record<string, unknown>, expires = "7d") {
-  return new EncryptJWT(data)
-    .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
-    .setIssuedAt()
-    .setExpirationTime(expires)
-    .encrypt(key());
-}
-export async function unseal(token?: string) {
-  if (!token) return null;
-  try {
-    return (await jwtDecrypt(token, key())).payload;
-  } catch {
-    return null;
-  }
+let instance: ReturnType<typeof createAuth> | undefined;
+function getAuth() {
+  return (instance ??= createAuth().catch((error) => {
+    instance = undefined;
+    throw error;
+  }));
 }
 export async function user(req: Request): Promise<User | null> {
   if (devBypass()) return { sub: "local-studio", name: "Local studio" };
-  const p = await unseal(cookie(req, "roomform_session"));
-  if (!p || typeof p.sub !== "string" || !subjectAllowed(p.sub)) return null;
-  return {
-    sub: p.sub,
-    name: typeof p.name === "string" ? p.name : "Designer",
-    email: typeof p.email === "string" ? p.email : undefined,
-  };
+  if (!req.headers.get("cookie")?.includes("better-auth.session_token=")) return null;
+  const session = await (await getAuth()).api.getSession({ headers: req.headers });
+  if (!session) return null;
+  const sub = db()
+    .prepare("SELECT accountId FROM account WHERE userId=? AND providerId=?")
+    .get(session.user.id, providerId)?.accountId;
+  if (typeof sub !== "string" || !subjectAllowed(sub)) return null;
+  return { sub, name: session.user.name, email: session.user.email };
 }
 export async function requireUser(req: Request) {
   const u = await user(req);
@@ -74,96 +82,33 @@ export function sameOrigin(req: Request) {
   if (req.headers.get("origin") !== appUrl())
     throw new Response("Origin not allowed.", { status: 403 });
 }
-function subjectAllowed(sub: string) {
-  return !!sub && (ENV.ALLOWED_USER_SUBS ?? "").split(/[\s,]+/).includes(sub);
-}
-let discovery: Promise<oidc.Configuration> | undefined;
-function config() {
-  if (!ENV.AUTH_CLIENT_ID)
-    throw new Error("Register this app with your Auth service and set AUTH_CLIENT_ID.");
-  if (!ENV.AUTH_CLIENT_SECRET)
-    throw new Error("Set AUTH_CLIENT_SECRET for the shared Auth web client.");
-  return (discovery ??= oidc
-    .discovery(
-      new URL(issuer),
-      ENV.AUTH_CLIENT_ID,
-      { id_token_signed_response_alg: "RS256" },
-      oidc.ClientSecretBasic(ENV.AUTH_CLIENT_SECRET),
-      { execute: [oidc.enableNonRepudiationChecks] },
-    )
-    .catch((error) => {
-      discovery = undefined;
-      throw error;
-    }));
-}
+
 export async function login() {
-  const redirect = callbackUrl();
-  const c = await config();
-  const verifier = oidc.randomPKCECodeVerifier();
-  const state = oidc.randomState();
-  const nonce = randomBytes(24).toString("hex");
-  const url = oidc.buildAuthorizationUrl(c, {
-    redirect_uri: redirect.href,
-    scope: "openid profile email",
-    code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
-    code_challenge_method: "S256",
-    state,
-    nonce,
+  const { headers, response } = await (
+    await getAuth()
+  ).api.signInSocial({
+    body: { provider: providerId, callbackURL: appUrl() + "/", disableRedirect: true },
+    returnHeaders: true,
   });
-  return new Response(null, {
-    status: 302,
-    headers: {
-      Location: await authorizationRedirect(url),
-      "Set-Cookie": setCookie("roomform_login", await seal({ verifier, state, nonce }, "10m"), 600),
-    },
-  });
-}
-export async function callback(req: Request) {
-  const p = await unseal(cookie(req, "roomform_login"));
-  if (
-    !p ||
-    typeof p.verifier !== "string" ||
-    typeof p.state !== "string" ||
-    typeof p.nonce !== "string"
-  )
-    throw new Error("Login expired. Please sign in again.");
-  const url = new URL(req.url);
-  const canonical = callbackUrl();
-  canonical.search = url.search;
-  const c = await config();
-  const tokens = await oidc.authorizationCodeGrant(c, canonical, {
-    pkceCodeVerifier: p.verifier,
-    expectedState: p.state,
-    expectedNonce: p.nonce,
-    idTokenExpected: true,
-  });
-  const claims = tokens.claims();
-  if (!claims?.sub) throw new Error("Auth did not return an identity.");
-  if (!subjectAllowed(claims.sub))
-    return new Response(
-      "This account is not allowed to use Roomform. Ask the owner to allow your shared Auth user ID.",
-      {
-        status: 403,
-        headers: {
-          "Content-Type": "text/plain; charset=utf-8",
-          "Set-Cookie": setCookie("roomform_login", "", 0),
-        },
-      },
-    );
-  const profile = await oidc.fetchUserInfo(c, tokens.access_token, claims.sub);
-  const headers = new Headers({ Location: "/" });
-  headers.append(
-    "Set-Cookie",
-    setCookie(
-      "roomform_session",
-      await seal({ sub: claims.sub, name: profile.name, email: profile.email }),
-      604800,
-    ),
-  );
-  headers.append("Set-Cookie", setCookie("roomform_login", "", 0));
+  if (!response.url) throw new Error("Shared Auth is unavailable.");
+  headers.set("location", await authorizationRedirect(new URL(response.url)));
   return new Response(null, { status: 302, headers });
 }
-
+export async function callback(req: Request) {
+  const url = callbackUrl();
+  url.search = new URL(req.url).search;
+  const response = await (await getAuth()).handler(new Request(url, { headers: req.headers }));
+  if (response.headers.get("location") !== appUrl() + "/")
+    return new Response(
+      "Sign-in failed or this account is not allowed. Ask the owner to check your shared Auth user ID.",
+      { status: 403 },
+    );
+  return response;
+}
+export async function logout(req: Request) {
+  sameOrigin(req);
+  return (await getAuth()).api.signOut({ headers: req.headers, asResponse: true });
+}
 // Better Auth returns a signed login destination as JSON for a signed-out authorization request.
 // Resolve that handoff on the server so a normal browser navigation reaches the login UI.
 export async function authorizationRedirect(url: URL): Promise<string> {
