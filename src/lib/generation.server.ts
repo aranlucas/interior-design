@@ -14,7 +14,9 @@ import {
   save,
   writeObject,
   ownerPrefix,
+  recordUsage,
   remove,
+  spendSince,
 } from "./storage.server";
 import { designInput } from "./validation";
 import { buildPrompt, buildEditPrompt, buildFinalPrompt, isOutdoor } from "./generation-prompts";
@@ -51,6 +53,22 @@ const promptBlob = (design: Design, prompt: string) => ({
 export function wantsPlacementPlan(mode: z.infer<typeof designInput>["mode"], refKinds: string[]) {
   return (mode === "redesign" || mode === "stage") && refKinds.includes("product");
 }
+const defaultDailyCapUsd = 10;
+/**
+ * Refuse paid image work once a user's recorded image spend in the last 24 hours reaches
+ * GENERATION_DAILY_CAP_USD. Call it while holding the user's lease, so no other job of theirs is
+ * still adding spend. Spend is recorded per provider call: a job admitted under the cap can end
+ * above it.
+ */
+function assertDailyBudget(owner: string) {
+  const configured = Number(ENV.GENERATION_DAILY_CAP_USD ?? defaultDailyCapUsd);
+  const cap = Number.isFinite(configured) && configured >= 0 ? configured : defaultDailyCapUsd;
+  if (spendSince(owner, Date.now() - 86_400_000) >= cap)
+    throw new Response(
+      `You have reached the image budget of $${cap.toFixed(2)} per 24 hours. Try again later.`,
+      { status: 429 },
+    );
+}
 /**
  * Claim the per-user paid-generation lease and the server-wide heavy-work slot, then run the
  * admission checks; release both if anything before job creation fails.
@@ -62,6 +80,7 @@ async function admitJob(owner: string, roomId: string, ttl: number, admit: () =>
     if (!claimGeneration(owner, ttl))
       throw new Error("A design is already being generated. Please wait for it to finish.");
     claimed = true;
+    assertDailyBudget(owner);
     releaseWork = acquireHeavyWork();
     await admit();
     return { job: createJob(owner, roomId), releaseWork };
@@ -137,6 +156,7 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
     if (!claimGeneration(u.sub, ttl))
       throw new Error("A design is already being generated. Please wait for it to finish.");
     claimed = true;
+    assertDailyBudget(u.sub);
     releaseWork = acquireHeavyWork();
     guide = input.roomGuide ? await prepareRoomGuide(owner, room, input.roomGuide) : undefined;
     originalPhotos = guide ? guide.photos : base ? [base, ...context] : [];
@@ -240,6 +260,15 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
               }),
             signal,
           );
+          const generation = {
+            model,
+            quality: settings.quality,
+            size,
+            outputTokens: result.usage?.outputTokens,
+            outputCostUsd: outputCost(model, result.usage?.outputTokens),
+          };
+          // Billed even if a later variation fails and this design is discarded.
+          recordUsage(u.sub, generation);
           const createdAt = new Date().toISOString();
           const id = crypto.randomUUID();
           const design = {
@@ -252,13 +281,7 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
             plan: plan || undefined,
             mode: input.mode,
             inferred: input.fillGaps || undefined,
-            generation: {
-              model,
-              quality: settings.quality,
-              size,
-              outputTokens: result.usage?.outputTokens,
-              outputCostUsd: outputCost(model, result.usage?.outputTokens),
-            },
+            generation,
             guide: guide && {
               ...guide.constraints.capture,
               key: `${ownerPrefix(u.sub)}${room.id}/${id}-guide.jpeg`,
@@ -343,6 +366,14 @@ export async function startFinalRender(owner: string, input: { roomId: string; d
           }),
         signal,
       );
+      const generation = {
+        model,
+        quality: finalImageSettings.quality,
+        size,
+        outputTokens: result.usage?.outputTokens,
+        outputCostUsd: outputCost(model, result.usage?.outputTokens),
+      };
+      recordUsage(owner, generation);
       const id = crypto.randomUUID();
       const key = `${ownerPrefix(owner)}${room.id}/${id}.png`;
       const design: Design = {
@@ -355,13 +386,7 @@ export async function startFinalRender(owner: string, input: { roomId: string; d
         plan: source.plan,
         mode: "final",
         inferred: source.inferred,
-        generation: {
-          model,
-          quality: finalImageSettings.quality,
-          size,
-          outputTokens: result.usage?.outputTokens,
-          outputCostUsd: outputCost(model, result.usage?.outputTokens),
-        },
+        generation,
       };
       return persistDesigns(
         owner,
@@ -479,9 +504,17 @@ export async function startEditGeneration(
           usage?: { output_tokens?: number };
         };
       }, signal);
+      const outputTokens = data.usage?.output_tokens;
+      const generation = {
+        model,
+        quality,
+        size,
+        outputTokens,
+        outputCostUsd: outputCost(model, outputTokens),
+      };
+      recordUsage(owner, generation);
       const b64 = data.data?.[0]?.b64_json;
       if (!b64) throw new Error("The image edit returned no image.");
-      const outputTokens = data.usage?.output_tokens;
       const key = `${ownerPrefix(owner)}${room.id}/${crypto.randomUUID()}.png`;
       const design: Design = {
         id: crypto.randomUUID(),
@@ -492,13 +525,7 @@ export async function startEditGeneration(
         baseId: source.baseId,
         mode: "edit",
         assetIds: references.length ? references.map((r) => r.id) : undefined,
-        generation: {
-          model,
-          quality,
-          size,
-          outputTokens,
-          outputCostUsd: outputCost(model, outputTokens),
-        },
+        generation,
       };
       return persistDesigns(
         owner,
