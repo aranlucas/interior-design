@@ -49,8 +49,8 @@
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "latest",
     "e2e": "0.26.1",
-    "oxfmt": "0.82.0",
-    "oxlint": "1.97.0",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
     "typescript": "latest",
     "vite": "latest",
     "vitest": "latest"
