@@ -16,6 +16,9 @@ it("retries failed discovery and caches successful discovery for later logins", 
         if (++attempts === 1) throw new Error("Temporary issuer outage");
         return Response.json({
           issuer,
+          authorization_endpoint: issuer + "/oauth2/authorize",
+          token_endpoint: issuer + "/oauth2/token",
+          userinfo_endpoint: issuer + "/oauth2/userinfo",
           jwks_uri: issuer + "/jwks",
           id_token_signing_alg_values_supported: ["RS256"],
         });

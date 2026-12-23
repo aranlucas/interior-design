@@ -21,6 +21,9 @@ export function db() {
   database.exec(
     "CREATE TABLE IF NOT EXISTS generation_usage (owner TEXT NOT NULL, createdAt INTEGER NOT NULL, model TEXT NOT NULL, outputTokens INTEGER, costUsd REAL); CREATE INDEX IF NOT EXISTS usage_owner_created ON generation_usage(owner, createdAt);",
   );
+  database.exec(
+    "CREATE TABLE IF NOT EXISTS roomform_sessions (id TEXT PRIMARY KEY, sub TEXT NOT NULL, name TEXT NOT NULL, email TEXT, expires INTEGER NOT NULL);",
+  );
   // This app runs one replica. A new connection belongs to a new server process.
   database
     .prepare(

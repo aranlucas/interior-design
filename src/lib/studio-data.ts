@@ -9,7 +9,7 @@ import {
   type InitialQueryBuilder,
 } from "@tanstack/react-db";
 import { QueryClient } from "@tanstack/react-query";
-import { queryCollectionOptions } from "@tanstack/query-db-collection";
+import { queryCollectionOptions, type QueryCollectionUtils } from "@tanstack/query-db-collection";
 import { createContext, useContext } from "react";
 import { roomsOptions, roomOptions, studioKeys } from "./studio-queries";
 import { api, json, studioUrls } from "./studio-client";
@@ -49,8 +49,12 @@ export type RoomDraft = Pick<Room, "notes" | "style"> & {
 
 export function createStudioData(queryClient: QueryClient) {
   const db = new DbClient({ queryClient });
-  const summaries = db.collection(summariesCollection);
-  const getRoom = (id: string) => db.collection(roomCollection(id));
+  // Select the schema-free overload explicitly. TypeScript 7.1 otherwise infers never for rows.
+  const summaries = db.collection<RoomSummary, string, QueryCollectionUtils<RoomSummary, string>>(
+    summariesCollection,
+  );
+  const getRoom = (id: string) =>
+    db.collection<Room, string, QueryCollectionUtils<Room, string>>(roomCollection(id));
   const forms = new Map<
     string,
     ReturnType<typeof createFormControl<RoomDraft>> & { revision: number }
