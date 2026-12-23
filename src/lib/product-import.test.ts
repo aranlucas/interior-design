@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { extractPageReference } from "./product-import.server";
+import { extractPageReference, importProduct } from "./product-import.server";
+import * as transport from "./public-fetch.server";
 import { publicUrl, isPublicAddress, fetchPublic } from "./public-fetch.server";
 const dnsLookup = vi.hoisted(() =>
   vi.fn<
@@ -96,6 +97,66 @@ describe("public product references", () => {
         new URL("https://shop.example/product"),
       ).imageUrl.href,
     ).toBe("https://cdn.example/sofa.jpg");
+  });
+  it("imports the first structured photo and later dimensions despite malformed blocks", async () => {
+    const url = new URL("https://shop.example/table");
+    const photo = new URL("https://shop.example/oak.png");
+    const html = `
+      <h1>  Oak <em>&amp;  ash</em> table  </h1>
+      <script type="application/ld+json">invalid</script>
+      <script type="APPLICATION/LD+JSON">{"@graph":[{"@type":["Product"],"image":"/oak.png"}]}</script>
+      <script type="application/ld+json">{"@type":"Product","image":"other.png","width":"90 cm"}</script>
+      <main><img src="/fallback.png"></main>`;
+    using fetch = vi
+      .spyOn(transport, "fetchPublic")
+      .mockResolvedValueOnce({ url, bytes: Buffer.from(html), type: "text/html" })
+      .mockResolvedValueOnce({ url: photo, bytes: Buffer.from("sample"), type: "image/png" });
+    expect(await importProduct(url.href)).toMatchObject({
+      title: "Oak &  ash table",
+      dimensions: "width: 90 cm",
+    });
+    expect(fetch.mock.calls[1][0]).toEqual(photo);
+  });
+  it("uses the first matching metadata and eligible fallback in document order", () => {
+    const ref = extractPageReference(
+      `
+      <meta property="OG:title" content="wrong case">
+      <meta property="og:title" content="First"><meta property="og:title" content="Later">
+      <div role="main"><img alt="store logo" src="/brand.png"><div><img data-src="/first.png"></div></div>
+      <span itemprop="image" content="/later.png"></span>`,
+      new URL("https://shop.example/item"),
+    );
+    expect(ref.title).toBe("First");
+    expect(ref.imageUrl.href).toBe("https://shop.example/first.png");
+  });
+  it.each([
+    ['<img src="/template">', "/visible"],
+    ['<img itemprop="image" src="/product">', "/product"],
+    ['<main><img src="/nested"></main>', "/nested"],
+  ])(
+    "matches images inside a template independently of the outer main: %s",
+    (content, expected) => {
+      const ref = extractPageReference(
+        `<main><template>${content}</template><img src="/visible"></main>`,
+        new URL("https://shop.example/item"),
+      );
+      expect(ref.imageUrl.pathname).toBe(expected);
+    },
+  );
+  it("keeps the first Amazon primary image even when a different primary ID follows", () => {
+    const ref = extractPageReference(
+      '<img id="imgBlkFront" src="//cdn.example/front.jpg"><img id="landingImage" data-old-hires="//cdn.example/later.jpg">',
+      amazonUrl,
+    );
+    expect(ref.imageUrl.href).toBe("https://cdn.example/front.jpg");
+  });
+  it("rejects a private metadata target instead of using a later image", () => {
+    expect(() =>
+      extractPageReference(
+        '<meta property="og:image" content="https://127.0.0.1/private"><main><img src="/other.png"></main>',
+        new URL("https://shop.example/item"),
+      ),
+    ).toThrow("public HTTPS");
   });
   it("rejects non-HTTPS, credentials, custom ports and literal IP targets", () => {
     for (const url of [

@@ -1,4 +1,4 @@
-import { load } from "cheerio";
+import { parseProductPage, type ProductPage } from "./product-page";
 function quantity(value: unknown): string | undefined {
   if (typeof value === "string") {
     const text = value.trim();
@@ -21,36 +21,16 @@ function quantity(value: unknown): string | undefined {
   )
     return `${q.value} ${unit}`;
 }
-export function extractProductDimensions(html: string) {
-  const $ = load(html);
-  let result: string | undefined;
-  function walk(value: unknown, depth = 0) {
-    if (result || !value || typeof value !== "object" || depth > 6) return;
-    if (Array.isArray(value)) {
-      value.forEach((v) => walk(v, depth + 1));
-      return;
-    }
-    const item = value as Record<string, unknown>;
-    if (
-      item["@type"] === "Product" ||
-      (Array.isArray(item["@type"]) && item["@type"].includes("Product"))
-    ) {
-      const dimensions = ["width", "height", "depth"].flatMap((axis) => {
-        const value = quantity(item[axis]);
-        return value ? [`${axis}: ${value}`] : [];
-      });
-      result = (dimensions.join(" × ") || quantity(item.size))?.slice(0, 200);
-    }
-    if (!result) Object.values(item).forEach((v) => walk(v, depth + 1));
+export function extractProductDimensions(html: string | ProductPage) {
+  const page = typeof html === "string" ? parseProductPage(html) : html;
+  for (const item of page.products) {
+    const dimensions = ["width", "height", "depth"].flatMap((axis) => {
+      const value = quantity(item[axis]);
+      return value ? [`${axis}: ${value}`] : [];
+    });
+    const result = (dimensions.join(" × ") || quantity(item.size))?.slice(0, 200);
+    if (result) return result;
   }
-  $('script[type="application/ld+json"]').each((_i, el) => {
-    try {
-      walk(JSON.parse($(el).text()));
-    } catch {
-      /* Ignore malformed blocks. */
-    }
-  });
-  return result;
 }
 export function shopifySize(
   product: {
