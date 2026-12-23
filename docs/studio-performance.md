@@ -188,6 +188,35 @@ Cameras outside the chosen set are evicted. In an eight-camera stress test,
 live photo textures stayed at three and navigating away released every photo
 texture and all 41 buffers allocated during the session.
 
+### Dense preview storage and transfer
+
+Dense previews with at least 1,024 points can use the versioned point format.
+It keeps the five decimal places already returned by the dense exporter and
+preserves the camera metadata. Samples outside the exact range or precision
+of the format fall back to JSON. Old results are never converted during a
+read. The studio opts into the packed response. The original PLY download
+and the JSON API are still available.
+
+On a local 200,000-point scene the preview fell from 6,943,531 stored bytes
+to 2,126,370. Two batches of eleven alternating single-object trials used
+fresh SQLite databases, WAL mode and full synchronous commits. Median write
+transaction times went from 14.4 to 3.3 ms and from 15.7 to 4.7 ms.
+WAL growth fell from 6,999,912 to 2,150,672 bytes. These numbers isolate the preview. A complete job writes the
+original PLY and updates the room in that same transaction.
+
+Compression runs before the write transaction. Total preparation and commit
+time went from 30 to 36 ms in one batch and 37 to 46 ms in the other.
+The synchronous part of preparation fell from 15–18 ms to about 1 ms. For a repeatable comparison, use a fresh database per sample,
+checkpoint before the insert and record the WAL size before closing the
+connection. Compare the reconstructed scene with its source and check that
+the original PLY is byte-identical.
+
+With the startup profile's network and CPU settings, the compressed scene
+transfer fell from 2,917,523 bytes to 2,126,370 bytes. Median time from opening
+the 3D view to submitting the first draw went from 2,084 ms to 1,549 ms across
+five JSON and seven packed-preview loads. The server yields between 64 KiB
+chunks so response scanning can run alongside other requests.
+
 ## Multi-photo uploads
 
 With six 4000 × 3000 JPEGs, preparation now runs one photo ahead of the

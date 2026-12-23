@@ -102,6 +102,10 @@ On first access to each workspace, Roomform converts that owner's `rooms.json` o
 
 The old server reads only the previous format. For a rollback, stop the new server and restore the matching pre-upgrade backup before starting the old version. Save a copy of the current volume first if you need to recover edits made after the backup.
 
+### Dense preview storage
+
+Large new dense previews use a gzip-compressed `.points-v1.gz` object. Existing JSON previews continue to work and stay unchanged. The original PLY is stored separately and downloads at its original precision. A server rollback after saving one of these previews must retain the reader introduced in [#61](https://github.com/aranlucas/interior-design/pull/61) (`5de13ec`). That version also supports the previous JSON API and can continue writing new previews as JSON.
+
 ## Authentication
 
 Roomform uses [shared Better Auth](https://auth.aranlucas.workers.dev) as its sole identity provider. Roomform is an OpenID Connect client and has no local accounts or passwords. In [Auth operator](https://auth.aranlucas.workers.dev/account/operator), choose **Create client** for a confidential web client with authorization code, HTTP Basic (`client_secret_basic`), PKCE and `openid profile email`. Set `APP_URL` to the non-loopback HTTPS origin and register exactly `<APP_URL>/api/auth/callback/sidequest`. The production callback registered with shared Auth is `https://roomform.up.railway.app/api/auth/callback/sidequest`. Logout is local and needs no post-logout URL. Use a separate registered HTTPS origin for authenticated development or `npm run dev:local` on loopback without credentials.
