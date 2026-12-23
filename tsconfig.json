@@ -14,6 +14,7 @@
   },
   "include": [
     "src",
+    ".railway/railway.ts",
     "vite.config.ts",
     "vitest.config.ts",
     "vitest.setup.ts",
