@@ -11,7 +11,7 @@ const apiKey = "e2e-fixture-key";
 export const providerImage = { width: 48, height: 32 };
 
 /**
- * A loopback image-edit provider, plus the home directory whose ai.json points at it. Starting the app
+ * A loopback image provider, plus the home directory whose ai.json points at it. Starting the app
  * with this HOME keeps it away from the real, paid key in the developer's own home directory.
  */
 export const aiProvider = defineService({
@@ -29,16 +29,19 @@ export const aiProvider = defineService({
           .writeHead(status, { "content-type": "application/json" })
           .end(JSON.stringify(body));
       const body = new Uint8Array(await buffer(request));
-      if (request.method !== "POST" || request.url !== "/v1/images/edits")
+      const editing = request.url === "/v1/images/edits";
+      if (request.method !== "POST" || (!editing && request.url !== "/v1/images/generations"))
         return reply(404, { error: { message: "Unknown fixture endpoint" } });
       if (request.headers.authorization !== `Bearer ${apiKey}`)
         return reply(401, { error: { message: "Not the fixture key" } });
-      const form = await new Response(body, {
-        headers: { "content-type": request.headers["content-type"] ?? "" },
-      }).formData();
-      if (!form.has("image") && !form.has("image[]"))
-        return reply(400, { error: { message: "An edit needs an input image" } });
-      prompts.push(String(form.get("prompt")));
+      if (editing) {
+        const form = await new Response(body, {
+          headers: { "content-type": request.headers["content-type"] ?? "" },
+        }).formData();
+        if (!form.has("image") && !form.has("image[]"))
+          return reply(400, { error: { message: "An edit needs an input image" } });
+        prompts.push(String(form.get("prompt")));
+      } else prompts.push(JSON.parse(new TextDecoder().decode(body)).prompt);
       if (refuseNext) {
         refuseNext = false;
         return reply(429, {
