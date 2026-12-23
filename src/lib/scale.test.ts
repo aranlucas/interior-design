@@ -39,6 +39,33 @@ describe("parseDimensions", () => {
     });
   });
 
+  it("reads prime marks, including the size the product importer stores", () => {
+    expect(parseDimensions("18″×24″")).toEqual({ widthCm: 45.7, depthCm: 61 });
+    expect(parseDimensions("5′ × 7′")).toEqual({ widthCm: 152.4, depthCm: 213.4 });
+  });
+
+  it("adds inches to feet instead of dropping the feet", () => {
+    // 5′6″ is 66 in = 167.6 cm; 8′ is 243.8 cm.
+    expect(parseDimensions("5′6″ × 8′")).toEqual({ widthCm: 167.6, depthCm: 243.8 });
+    expect(parseDimensions(`5'6" x 8'`)).toEqual({ widthCm: 167.6, depthCm: 243.8 });
+  });
+
+  it("reads axis letters after each number, in any order", () => {
+    expect(parseDimensions('18"W x 24"D')).toEqual({ widthCm: 45.7, depthCm: 61 });
+    expect(parseDimensions("30″ H × 18″ W × 24″ D")).toEqual({
+      widthCm: 45.7,
+      depthCm: 61,
+      heightCm: 76.2,
+    });
+  });
+
+  it("does not mistake the next label or a word for an axis letter", () => {
+    // Each letter labels the number after it here, so 84 is never the depth.
+    expect(parseDimensions('W 84" D 37"')).toBeUndefined();
+    expect(parseDimensions('Width 84" D 37"')).toEqual({ widthCm: 213.4 });
+    expect(parseDimensions("84 in w/ cushions")).toBeUndefined();
+  });
+
   it("combines labeled and positional parts and rejects noise", () => {
     expect(parseRoomMeasurements("4.2 × 3.6 m, ceiling 2.6 m")).toEqual({
       widthCm: 420,
