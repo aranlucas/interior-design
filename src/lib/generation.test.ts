@@ -63,8 +63,8 @@ it("persists a paid result after POST returns, scopes status, and releases the l
   await expect(
     startGeneration(owner, { roomId, baseId, notes: "", style: "", assetIds: [] }),
   ).rejects.toThrow("already");
-  await s.mutateRooms(owner, (all) => {
-    all[0].notes = "Edited while generating";
+  await s.mutateRoom(owner, roomId, ({ room }) => {
+    room.notes = "Edited while generating";
   });
   expect(vi.mocked(generateImage).mock.calls[0][0]).toMatchObject({
     size: "2336x3520",

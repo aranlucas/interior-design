@@ -2,18 +2,19 @@ import type { ReconstructionJob } from "../lib/types";
 import { lazy, Suspense, useState } from "react";
 import { Box, Cloud, Download, ImagePlus, LoaderCircle, Sparkles } from "lucide-react";
 import type { StudioState } from "../hooks/use-studio";
-import { useReconstruction } from "../hooks/use-reconstruction";
+import type { useReconstruction } from "../hooks/use-reconstruction";
 import { reconstructionIsCurrent } from "../lib/reconstruction";
 import { PhotoMatcher } from "./photo-matcher";
-import { ReconstructedRoomScene } from "./reconstructed-room-scene";
-import { AiRoomLayoutScene } from "./ai-room-layout-scene";
+const ReconstructedRoomScene = lazy(() => import("./reconstructed-room-scene"));
+const AiRoomLayoutScene = lazy(() => import("./ai-room-layout-scene"));
 const ManualRoomPreview = lazy(() => import("./manual-room-preview"));
 
-export default function RoomPreview({ state }: { state: StudioState }) {
-  const reconstruction = useReconstruction(state);
-  const { scene, build } = reconstruction;
+export default function RoomPreview({
+  state,
+  reconstruction,
+}: Pick<PreviewProps, "state" | "reconstruction">) {
+  const { scene, build, job } = reconstruction;
   const [manual, setManual] = useState(false);
-  const job = state.room!.reconstruction;
   const busy = job?.status === "running" || build.isPending;
   const result = job?.result;
   const outdated = result && !reconstructionIsCurrent(result, state.photos);
@@ -33,12 +34,22 @@ export default function RoomPreview({ state }: { state: StudioState }) {
               : "Photo reconstruction"}
         </span>
       </div>
-      <ReconstructionView
-        state={state}
-        reconstruction={reconstruction}
-        busy={busy}
-        outdated={!!outdated}
-      />
+      <Suspense
+        fallback={
+          scene.isLoading ? null : (
+            <p className="room-help" role="status">
+              Loading saved 3D preview…
+            </p>
+          )
+        }
+      >
+        <ReconstructionView
+          state={state}
+          reconstruction={reconstruction}
+          busy={busy}
+          outdated={!!outdated}
+        />
+      </Suspense>
       <BuildControls
         state={state}
         reconstruction={reconstruction}
@@ -101,8 +112,7 @@ type PreviewProps = {
 type BuildMode = "classical" | "ai-layout" | "modal";
 
 function ReconstructionView({ state, reconstruction, busy, outdated }: PreviewProps) {
-  const { scene, saveLayout } = reconstruction;
-  const job = state.room!.reconstruction;
+  const { scene, saveLayout, job } = reconstruction;
   const result = job?.result;
   const aiResult = scene.data?.kind === "ai-layout" && scene.data.layout;
   if (aiResult && result)
@@ -125,7 +135,9 @@ function ReconstructionView({ state, reconstruction, busy, outdated }: PreviewPr
         }
       />
     );
-  if (scene.data) return <ReconstructedRoomScene data={scene.data} photos={state.photos} />;
+  // Load the renderer in parallel with the point cloud.
+  if (scene.data || (scene.isLoading && (result?.kind === "sparse" || result?.kind === "dense")))
+    return <ReconstructedRoomScene data={scene.data} photos={state.photos} />;
   return <EmptyReconstruction busy={busy} job={job} />;
 }
 
@@ -155,7 +167,7 @@ function BuildControls({
 }: PreviewProps & { manual: boolean; toggleManual: () => void }) {
   const { build, status } = reconstruction;
   const [matching, setMatching] = useState(false);
-  const [mode, setMode] = useState<BuildMode>(state.room!.reconstruction?.mode ?? "classical");
+  const [mode, setMode] = useState<BuildMode>(reconstruction.job?.mode ?? "classical");
   const ready =
     mode === "modal"
       ? status.data?.modalAvailable === true
@@ -249,8 +261,7 @@ function BuildStatus({
   mode,
   ready,
 }: PreviewProps & { mode: BuildMode; ready: boolean }) {
-  const { build, cancel, status, scene } = reconstruction;
-  const job = state.room!.reconstruction;
+  const { build, cancel, status, scene, job } = reconstruction;
   const result = job?.result;
   const error = build.error || cancel.error || status.error || scene.error;
   return (
@@ -301,8 +312,7 @@ function BuildActions({
   ready,
   mode,
 }: Omit<PreviewProps, "outdated"> & { ready: boolean; mode: BuildMode }) {
-  const { build, cancel } = reconstruction;
-  const job = state.room!.reconstruction;
+  const { build, cancel, job } = reconstruction;
   const result = job?.result;
   return (
     <div className="room-build-actions">

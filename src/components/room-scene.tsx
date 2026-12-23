@@ -1,14 +1,14 @@
 import { cameraInput } from "../lib/camera-input";
+import { observeSceneSize, sceneRender } from "../lib/scene-render";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { assetUrl, type Asset, type RoomModel } from "../lib/types";
-import { roomSurfaces } from "../lib/room-model";
+import type { Asset, RoomModel } from "../lib/types";
+import { createManualRoom } from "../lib/manual-room-geometry";
 
 type Scene = {
-  renderer: THREE.WebGLRenderer;
-  scene: THREE.Scene;
+  room: ReturnType<typeof createManualRoom>;
   camera: THREE.PerspectiveCamera;
   controls: OrbitControls;
   render: () => void;
@@ -53,7 +53,7 @@ export function RoomScene({
     controls.enablePan = false;
     controls.maxPolarAngle = Math.PI / 2 - 0.03;
     controls.minPolarAngle = 0.01;
-    const render = () => renderer.render(scene, camera);
+    const { render, cancel } = sceneRender(() => renderer.render(scene, camera));
     function fit(top = false) {
       const { width, depth, height } = currentModel.current;
       const radius = Math.hypot(width, depth, height) / 2;
@@ -76,9 +76,7 @@ export function RoomScene({
       render();
     }
     let previousAspect = 0;
-    const resize = () => {
-      const { width, height } = element.getBoundingClientRect();
-      if (!width || !height) return;
+    const resize = (width: number, height: number) => {
       renderer.setSize(width, height);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
@@ -94,109 +92,39 @@ export function RoomScene({
       );
     };
     renderer.domElement.addEventListener("webglcontextlost", lost);
-    const observer = new ResizeObserver(resize);
-    setup.current = { renderer, scene, camera, controls, render, fit };
-    observer.observe(element);
-    resize();
+    const room = createManualRoom(
+      render,
+      setTextureError,
+      Math.min(4, renderer.capabilities.getMaxAnisotropy()),
+    );
+    scene.add(room.group);
+    setup.current = { room, camera, controls, render, fit };
+    const observer = observeSceneSize(element, resize, render);
     return () => {
       setup.current = null;
       observer.disconnect();
+      controls.removeEventListener("change", render);
       controls.dispose();
+      cancel();
       renderer.domElement.removeEventListener("webglcontextlost", lost);
+      room.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
   }, []);
 
-  const photoKeys = JSON.stringify(photos.map((photo) => [photo.id, photo.key]));
-  const modelKey = JSON.stringify(model);
-  const dimensionsKey = `${model.width}:${model.depth}:${model.height}`;
+  const { width, depth, height, walls } = model;
   useEffect(() => {
     const view = setup.current;
     if (!view) return;
-    let disposed = false;
-    setTextureError(false);
-    const { width, depth, height, walls } = JSON.parse(modelKey) as RoomModel;
-    const keys = new Map<string, string>(JSON.parse(photoKeys));
-    const group = new THREE.Group();
-    const loaded: THREE.Texture[] = [];
-    const geometries: THREE.BufferGeometry[] = [];
-    const materials: THREE.Material[] = [];
-    const loader = new THREE.TextureLoader();
-    const positions: Record<string, [number, number, number, number, number]> = {
-      back: [width, 0, height / 2, -depth / 2, 0],
-      right: [depth, width / 2, height / 2, 0, -Math.PI / 2],
-      front: [width, 0, height / 2, depth / 2, Math.PI],
-      left: [depth, -width / 2, height / 2, 0, Math.PI / 2],
-    };
-    for (const surface of roomSurfaces) {
-      const [span, x, y, z, rotation] = positions[surface];
-      const geometry = new THREE.PlaneGeometry(span, height);
-      const material = new THREE.MeshBasicMaterial({
-        color: surface === "back" || surface === "front" ? "#dedcd5" : "#e8e6df",
-      });
-      const wall = new THREE.Mesh(geometry, material);
-      wall.position.set(x, y, z);
-      wall.rotation.y = rotation;
-      group.add(wall);
-      geometries.push(geometry);
-      materials.push(material);
-      const key = keys.get(walls[surface] ?? "");
-      if (textures && key) {
-        const texture = loader.load(
-          assetUrl(key),
-          (image) => {
-            if (disposed) {
-              image.dispose();
-              return;
-            }
-            image.colorSpace = THREE.SRGBColorSpace;
-            image.anisotropy = Math.min(4, view.renderer.capabilities.getMaxAnisotropy());
-            material.map = image;
-            material.color.set("#ffffff");
-            material.needsUpdate = true;
-            view.render();
-          },
-          undefined,
-          () => {
-            if (!disposed) setTextureError(true);
-          },
-        );
-        loaded.push(texture);
-      }
-    }
-    const floorGeometry = new THREE.PlaneGeometry(width, depth);
-    const floorMaterial = new THREE.MeshBasicMaterial({ color: "#cec6b7", side: THREE.DoubleSide });
-    const floor = new THREE.Mesh(floorGeometry, floorMaterial);
-    floor.rotation.x = -Math.PI / 2;
-    group.add(floor);
-    geometries.push(floorGeometry);
-    materials.push(floorMaterial);
-    const points: THREE.Vector3[] = [];
-    for (let x = -width / 2; x <= width / 2; x += 0.5)
-      points.push(new THREE.Vector3(x, 0.005, -depth / 2), new THREE.Vector3(x, 0.005, depth / 2));
-    for (let z = -depth / 2; z <= depth / 2; z += 0.5)
-      points.push(new THREE.Vector3(-width / 2, 0.005, z), new THREE.Vector3(width / 2, 0.005, z));
-    const gridGeometry = new THREE.BufferGeometry().setFromPoints(points);
-    const gridMaterial = new THREE.LineBasicMaterial({ color: "#b1a896" });
-    group.add(new THREE.LineSegments(gridGeometry, gridMaterial));
-    geometries.push(gridGeometry);
-    materials.push(gridMaterial);
-    view.scene.add(group);
-    view.render();
-    return () => {
-      disposed = true;
-      view.scene.remove(group);
-      loaded.forEach((texture) => texture.dispose());
-      geometries.forEach((geometry) => geometry.dispose());
-      materials.forEach((material) => material.dispose());
-    };
-  }, [modelKey, photoKeys, textures]);
+    view.room.resize(width, depth, height);
+    view.fit();
+  }, [width, depth, height]);
 
   useEffect(() => {
-    setup.current?.fit();
-  }, [dimensionsKey]);
+    setup.current?.room.setPhotos(photos, walls, textures);
+  }, [photos, walls, textures]);
 
   const { zoom, keyboard } = cameraInput(() => setup.current);
 

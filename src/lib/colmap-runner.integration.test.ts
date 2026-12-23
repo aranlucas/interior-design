@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runColmap } from "./colmap-runner.server";
-import { photoMatchesInput } from "./reconstruction";
+import { photoMatchesInput } from "./validation";
 it.skipIf(!process.env.ROOMFORM_COLMAP_TEST_IMAGES).each([2, 6])(
   "reconstructs %i overlapping views using the installed CPU engine",
   async (count) => {

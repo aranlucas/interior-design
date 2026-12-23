@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { requireUser, sameOrigin } from "../../lib/auth.server";
-import { getJob, rooms } from "../../lib/storage.server";
+import { getJob, roomById } from "../../lib/storage.server";
 import { startFinalRender, startGeneration } from "../../lib/generation.server";
 import { designInput, finalRenderInput, uuid } from "../../lib/validation";
 import { handle } from "../../lib/http.server";
@@ -22,12 +22,13 @@ export const Route = createFileRoute("/api/generate")({
       GET: ({ request }) =>
         handle(async () => {
           const user = await requireUser(request);
-          const value = new URL(request.url).searchParams.get("jobId");
+          const params = new URL(request.url).searchParams;
+          const value = params.get("jobId");
           const job = getJob(user.sub, value === null ? undefined : uuid.parse(value));
           if (value && !job) return new Response("Job not found", { status: 404 });
           const room =
-            job?.status === "succeeded"
-              ? (await rooms(user.sub)).find((r) => r.id === job.roomId)
+            job?.status === "succeeded" && params.get("statusOnly") !== "1"
+              ? roomById(user.sub, job.roomId)
               : undefined;
           return Response.json(
             { job: job || null, room },

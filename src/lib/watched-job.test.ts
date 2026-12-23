@@ -1,6 +1,7 @@
+import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { applyWatchedJob } from "./watched-job";
-import { generationInterval } from "./studio-queries";
+import { generationInterval, generationOptions } from "./studio-queries";
 import type { GenerationJob, Room } from "./types";
 const job = (id: string, status: GenerationJob["status"]): GenerationJob => ({
   id,
@@ -28,6 +29,28 @@ describe("applying committed job results", () => {
     currentRoom: () => "room",
     showDesign: vi.fn(),
     onError: vi.fn(),
+  });
+
+  it("requests status on initial load and the full result while watching a running job", async () => {
+    const client = new QueryClient();
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ job: job("a", "running") }))
+      .mockResolvedValueOnce(Response.json({ job: job("a", "succeeded"), room }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const options = { ...generationOptions(), staleTime: 0 };
+      await client.fetchQuery(options);
+      const result = await client.fetchQuery(options);
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+        "/api/generate?statusOnly=1",
+        "/api/generate",
+      ]);
+      expect(result.room).toEqual(room);
+    } finally {
+      client.clear();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("does not write rooms, change views, or toast for old terminal jobs", async () => {

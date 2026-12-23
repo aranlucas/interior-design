@@ -28,13 +28,15 @@ For the regular secrets-backed setup, save the bootstrap token in macOS Keychain
 
 Photo reconstruction requires **COLMAP 4.x** on the server. On macOS, install it with `brew install colmap`; optionally set `COLMAP_BIN` to an executable path. The existing Railway configuration does not install COLMAP, so provision it in the production container before enabling automatic reconstruction. Local photo matching runs on the CPU. The optional Modal GPU method runs independently of the local COLMAP installation.
 
-Normal tests mock reconstruction jobs. To exercise the real engine with overlapping `.jpeg`, `.png`, or `.webp` photos:
+If COLMAP aborts with the FAISS `inverted_list_context` error, Roomform retries once with a fresh feature database and the direct CPU matcher. It reduces the number of image features and matches one pair at a time to limit memory use. This can produce a sparser point cloud. The server remembers the fallback for that executable until restart.
+
+Normal tests mock reconstruction jobs. To exercise the real engine, use a directory of overlapping `.jpeg`, `.png`, or `.webp` photos.
 
 ```bash
 ROOMFORM_COLMAP_TEST_IMAGES=/absolute/path/to/photos npx vitest run src/lib/colmap-runner.integration.test.ts
 ```
 
-If Homebrew COLMAP aborts during matching with a FAISS `inverted_list_context` error, set `COLMAP_BIN="$PWD/scripts/colmap-brute-force.sh"` for the test or local server. The wrapper selects COLMAP’s slower, more memory-intensive CPU brute-force matcher. It requires `colmap` on your PATH.
+To force direct matching from the first attempt on Homebrew COLMAP, set `COLMAP_BIN="$PWD/scripts/colmap-brute-force.sh"` for the test or local server. The wrapper selects COLMAP’s slower, more memory-intensive CPU brute-force matcher. It requires `colmap` on your PATH.
 
 ### Dense reconstruction in Roomform
 
@@ -88,7 +90,17 @@ After deployment, verify `https://roomform.up.railway.app/api/health` returns 20
 
 CI boots the bundled server with temporary local configuration and production mode, checks the health endpoint, and confirms anonymous reconstruction requests return 401. Railway sets `ROOMFORM_LOCAL=true` only for the production build so Vite can bundle without resolving runtime credentials. Never set it as a service variable. At startup, `npm start` validates the runtime configuration through Varlock. Before deploying, supply `BITWARDEN_ACCESS_TOKEN`, `AUTH_CLIENT_ID`, `ALLOWED_USER_SUBS`, and `APP_URL` (see [Authentication](#authentication)).
 
-Mount a persistent volume at `/data`, set `DATA_DIR=/data`, and use one replica. The service configuration lives in [`.railway/railway.ts`](.railway/railway.ts). The app uses SQLite WAL and short synchronous transactions for room changes; image generation happens outside those transactions. Back up the persistent volume before migrating or removing it. Images live as SQLite blobs. Memory-heavy generation, brush edits, and reconstruction share one server-wide processing slot. Image inputs have a 32 MB aggregate budget checked from SQLite blob lengths before loading. Variations use serial single-image provider calls and are saved one at a time. See the [memory investigation](docs/image-memory-investigation.md) for evidence and remaining limits; the former production service had a 1 GB ceiling, and 500 MB is not a supported capacity claim.
+Mount a persistent volume at `/data`, set `DATA_DIR=/data`, and use one replica. The service configuration lives in [`.railway/railway.ts`](.railway/railway.ts). The app uses SQLite in WAL mode. Room changes run in short synchronous transactions. Image generation takes place outside those transactions. Back up the persistent volume before migrating or removing it.
+
+Images live as SQLite blobs. Memory-heavy generation, brush edits, and reconstruction share one server-wide processing slot. Image inputs have a 32 MB aggregate budget checked from SQLite blob lengths before loading. Variations use serial single-image provider calls and are saved one at a time. See the [memory investigation](docs/image-memory-investigation.md) for evidence and remaining limits; the former production service had a 1 GB ceiling, and 500 MB is not a supported capacity claim.
+
+### Upgrading an existing room database
+
+Stop the previous server and take a consistent backup of the volume before the first start. Include SQLite's WAL files in a volume snapshot. Run one server version at a time.
+
+On first access to each workspace, Roomform converts that owner's `rooms.json` object into separate room and design rows in `roomform.sqlite`. The first request can take longer in a large workspace. SQLite commits all the new rows and removal of the old object together. A failed conversion leaves the original data available for a retry. Other owners migrate when they open their own workspaces. Media keys, sign-in identities and usage history stay in place. No migration command is required.
+
+The old server reads only the previous format. For a rollback, stop the new server and restore the matching pre-upgrade backup before starting the old version. Save a copy of the current volume first if you need to recover edits made after the backup.
 
 ## Authentication
 
@@ -98,11 +110,17 @@ Set `AUTH_CLIENT_ID` in the service environment and store the matching `AUTH_CLI
 
 **Existing sessions are signed out once.** Back up the volume before deployment. Startup adds `roomform_sessions` to `roomform.sqlite` and leaves legacy Better Auth tables untouched. New sessions store a keyed hash of a random token, the shared subject, display name, optional email and expiry. Provider tokens are discarded after sign-in.
 
-Set `ALLOWED_USER_SUBS` in the service environment to the exact, case-sensitive shared Auth user IDs separated by spaces or commas. While signed in to shared Auth, open [your session](https://auth.aranlucas.workers.dev/api/auth/get-session) and copy only `user.id` (the OIDC `sub`). Keep the rest of that response private. Include your own ID first. For an existing deployment, set this variable **before deploying**, deploy and verify sign-in, then remove Roomform's old `AUTH_ALLOWED_EMAILS` and any `AUTH_ISSUER` override. Room ownership already uses `sub` and needs no migration.
+Set `ALLOWED_USER_SUBS` in the service environment to the exact, case-sensitive shared Auth user IDs separated by spaces or commas. While signed in to shared Auth, open [your session](https://auth.aranlucas.workers.dev/api/auth/get-session) and copy only `user.id` (the OIDC `sub`). Keep the rest of that response private. Include your own ID first. For an existing deployment, set this variable **before deploying**, deploy and verify sign-in, then remove Roomform's old `AUTH_ALLOWED_EMAILS` and any `AUTH_ISSUER` override. Room ownership still uses `sub`, so the authentication change requires no owner remapping.
 
 Outside local development, a missing or empty list admits nobody. Unlisted accounts get a 403 at sign-in. Roomform checks the list again on every request with a seven-day SQLite session and an opaque Secure, HttpOnly cookie, so revocations apply as soon as the updated environment takes effect. Browser mutations require the configured app origin. Local bypass requires a loopback Vite host and refuses legacy auth settings, including `DEV_AUTH_BYPASS`.
 
 ## Working with room photos and 3D guides
+
+Roomform keeps the stage image and its thumbnail separate. The browser prepares a JPEG thumbnail up to 256 px across during photo uploads. For imported references, older photos and designs missing a preview, the browser creates one as the image nears the visible strip. Design previews can be up to 640 px across. The first visit can fetch the original once. Generation, downloads and reconstruction keep using the originals.
+
+The studio loads the 3D controls and saved scene when you first open **3D room**. You can switch back to the photo or design and return to an unsaved layout in the same room. Save your changes before leaving the room or reloading.
+
+See [Studio performance](docs/studio-performance.md) for local measurements and how to repeat the checks.
 
 Open **3D room → Build 3D room** to reconstruct overlapping photos with COLMAP. Use several closer angles of the same unchanged room, with details visible in multiple photos. The result is a sparse, partial cloud of colored points and recovered camera positions, with gaps on blank walls and unseen areas. It has no known physical scale and is not a solid mesh or measurement tool. No OpenAI key or external image service is needed.
 
@@ -112,7 +130,7 @@ For a solid approximate model, choose **AI-assisted → Build AI room layout**. 
 
 The 3D view offers **View from photo N** presets, an **Eye level** preset, a field-of-view slider, and a ceiling that appears only while the camera is inside the room. **Edit layout** lets you select, drag, rotate and delete fixtures, mirror the plan, rescale the whole estimate from one measured wall, and place product references as colored boxes at their confirmed size. Saved edits replace the build's stored layout after the same validation as an AI build; capture is disabled until edits are saved or discarded. API work runs remotely; local rendering needs no CUDA, model weights or COLMAP.
 
-Build status survives reloads. One memory-heavy job runs at a time per server, with a 12-minute deadline for reconstruction; COLMAP uses four CPU threads. Cancellation stops its child process and removes temporary images and feature databases. A failed rebuild keeps the previous successful result; changed input photos mark it outdated. After a server restart, the next status request marks an interrupted build failed so it can be retried.
+Build status survives reloads. One memory-heavy job runs at a time per server, with a 12-minute deadline for reconstruction; COLMAP uses up to four CPU threads. Cancellation stops its child process and removes temporary images and feature databases. A failed rebuild keeps the previous successful result; changed input photos mark it outdated. After a server restart, the next status request marks an interrupted build failed so it can be retried.
 
 For AI layouts, **Capture this view → Generate this view** sends a clean JPEG of the chosen 3D camera as the first image, followed by the original source photos in evidence order, selected references, and an optional prior design. The prompt describes the saved layout in prose and lists where each wall opening, fixture and placed product falls in the captured image, projected from the saved camera in code, rather than sending raw coordinates. Eye-level interior captures are rendered as interior photographs; elevated and cutaway captures keep their composition. Placed products are mapped to their reference images, and their photos are sent automatically. The capture supplies camera/layout; source photos supply appearance evidence. This replaces the photo-only layout pre-pass, but does not guarantee adherence or physical fit.
 

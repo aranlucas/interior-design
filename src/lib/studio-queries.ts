@@ -43,7 +43,16 @@ export const generationOptions = () =>
   queryOptions({
     ...studioReadOptions,
     queryKey: studioKeys.generation(),
-    queryFn: ({ signal }) => api<GenerationResult>(studioUrls.generation, { signal }),
+    queryFn: ({ signal, client }) => {
+      // Only a job we saw running can change the open studio. A past success
+      // discovered on first load would resend a whole room just to discard it.
+      const previous = client.getQueryData<GenerationResult>(studioKeys.generation());
+      const url =
+        previous?.job?.status === "running"
+          ? studioUrls.generation
+          : `${studioUrls.generation}?statusOnly=1`;
+      return api<GenerationResult>(url, { signal });
+    },
     // Generation is deliberately not prefetched or polled on the server.
     enabled: typeof window !== "undefined",
     refetchInterval: (query) => generationInterval(query.state.data),

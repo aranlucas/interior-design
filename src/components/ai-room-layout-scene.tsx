@@ -33,7 +33,7 @@ const wrapYaw = (yaw: number) => ((((yaw + 180) % 360) + 360) % 360) - 180;
 const toMeters = (cm: number | undefined, fallback: number) =>
   cm ? MathUtils.clamp(Math.round(cm) / 100, 0.1, 15) : fallback;
 
-export function AiRoomLayoutScene({
+export default function AiRoomLayoutScene({
   layout,
   resultId,
   disabled,

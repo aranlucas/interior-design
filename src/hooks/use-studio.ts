@@ -6,6 +6,7 @@ import { findProblems, useLiveQuery } from "@tanstack/react-db";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useStudioData, studioRoomsQuery, studioRoomQuery } from "../lib/studio-data";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -17,7 +18,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useStudioError } from "../lib/studio-feedback";
 import { useRoomDrafts } from "./use-room-drafts";
 import type { RoomGuide } from "../lib/room-guide";
-import type { Room, Asset, Design } from "../lib/types";
+import type { Room, RoomFields, Asset, Design } from "../lib/types";
 import {
   api,
   studioUrls,
@@ -60,7 +61,7 @@ function useStudioRoom(roomId: string) {
 }
 
 export function useStudio(roomId: string) {
-  const { getRoom, update, change, runRoom, summaries, watching } = useStudioData();
+  const { getRoom, update, change, changeDesign, runRoom, summaries, watching } = useStudioData();
   const queryClient = useQueryClient();
   const { session, all, room, roomError } = useStudioRoom(roomId);
   const navigate = useNavigate();
@@ -83,7 +84,6 @@ export function useStudio(roomId: string) {
   );
   const [designId, setDesignId] = useState("");
   const [view, setView] = useState<View>("photo");
-  const [split, setSplit] = useState(50);
   const [refine, setRefine] = useState(false);
   const [mode, setMode] = useState<Mode>("redesign");
   const [measurements, setMeasurements] = useState(() => room?.measurements || "");
@@ -136,17 +136,20 @@ export function useStudio(roomId: string) {
   const me = session?.user;
   const signed = !!me;
   if (!active && refine) setRefine(false);
-  async function run(task: () => Promise<void>) {
-    setError("");
-    setBusy(true);
-    try {
-      await runRoom(roomId, task);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const run = useCallback(
+    async (task: () => Promise<void>) => {
+      setError("");
+      setBusy(true);
+      try {
+        await runRoom(roomId, task);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Something went wrong.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [setError, roomId, runRoom],
+  );
   async function create(type: string) {
     await run(async () => {
       const r = await api<Room>(studioUrls.rooms, json({ type }));
@@ -172,16 +175,17 @@ export function useStudio(roomId: string) {
           kind === "room" && file.type === "image/jpeg"
             ? focalLength35mm(new Uint8Array(await file.slice(0, 256_000).arrayBuffer()))
             : undefined;
-        const compressed = await compress(file);
+        const { file: compressed, preview } = await compress(file);
         const data = new FormData();
         if (focal) data.set("focal35", String(focal));
         data.set("roomId", id);
         data.set("file", compressed);
+        if (preview) data.set("preview", preview, "preview.jpeg");
         data.set("kind", kind);
         data.set("name", name || file.name.replace(/\.[^.]+$/, ""));
         if (url) data.set("url", url);
         if (dimensions) data.set("dimensions", dimensions);
-        const r = await api<Room>(studioUrls.rooms, { method: "PATCH", body: data });
+        const r = await api<RoomFields>(studioUrls.roomChanges, { method: "PATCH", body: data });
         await update(r);
         if (kind !== "room")
           setSelected((p) => [...p, r.assets[r.assets.length - 1].id].slice(-10));
@@ -208,7 +212,7 @@ export function useStudio(roomId: string) {
       return;
     }
     await run(async () => {
-      const r = await api<Room>(
+      const r = await api<RoomFields>(
         studioUrls.importReference,
         json({
           roomId: room?.id,
@@ -228,7 +232,7 @@ export function useStudio(roomId: string) {
     if (!room || !sizeAsset) return;
     const data = new FormData(e.currentTarget);
     await run(async () => {
-      const r = await api<Room>(studioUrls.rooms, {
+      const r = await api<RoomFields>(studioUrls.roomChanges, {
         ...json({ roomId: room.id, assetId: sizeAsset.id, dimensions: data.get("dimensions") }),
         method: "PUT",
       });
@@ -244,7 +248,7 @@ export function useStudio(roomId: string) {
       await change(
         async () => {
           await update(
-            await api<Room>(studioUrls.rooms, {
+            await api<RoomFields>(studioUrls.roomChanges, {
               ...json({ roomId: room.id, name }),
               method: "PUT",
             }),
@@ -262,29 +266,21 @@ export function useStudio(roomId: string) {
       setModal(null);
     });
   }
-  async function deleteDesign(id: string) {
-    if (!room || !window.confirm("Delete this design? This permanently deletes its image.")) return;
-    await run(async () => {
-      await change(
-        async () => {
-          await update(
-            await api<Room>(studioUrls.rooms, {
-              ...json({ roomId: room.id, designId: id }),
-              method: "DELETE",
-            }),
-          );
-        },
-        () =>
-          rooms.update(room.id, (draft) => {
-            draft.designs = draft.designs.filter((d) => d.id !== id);
-          }),
-      );
-      if (design?.id === id) {
-        setDesignId("");
-        setView("design");
-      }
-    });
-  }
+  const currentDesignId = design?.id;
+  const deleteDesign = useCallback(
+    async (id: string) => {
+      if (!roomId || !window.confirm("Delete this design? This permanently deletes its image."))
+        return;
+      await run(async () => {
+        await changeDesign(roomId, { deletedDesignId: id });
+        if (currentDesignId === id) {
+          setDesignId("");
+          setView("design");
+        }
+      });
+    },
+    [roomId, currentDesignId, changeDesign, run],
+  );
   async function deleteCurrentRoom() {
     if (
       !room ||
@@ -316,10 +312,10 @@ export function useStudio(roomId: string) {
   async function deleteAsset(asset: Asset) {
     if (!room) return;
     await run(async () => {
-      let r: Room = room;
+      let r: RoomFields = room;
       await change(
         async () => {
-          r = await api<Room>(studioUrls.rooms, {
+          r = await api<RoomFields>(studioUrls.roomChanges, {
             ...json({ roomId: room.id, assetId: asset.id }),
             method: "DELETE",
           });
@@ -442,23 +438,7 @@ export function useStudio(roomId: string) {
   async function toggleStarred(designId: string) {
     if (!room) return;
     const starred = !room.designs.find((d) => d.id === designId)?.starred;
-    await run(async () => {
-      await change(
-        async () => {
-          await update(
-            await api<Room>(studioUrls.rooms, {
-              ...json({ roomId: room.id, designId, starred }),
-              method: "PUT",
-            }),
-          );
-        },
-        () =>
-          rooms.update(room.id, (draft) => {
-            const design = draft.designs.find((d) => d.id === designId);
-            if (design) design.starred = starred;
-          }),
-      );
-    });
+    await run(() => changeDesign(room.id, { designId, starred }));
   }
   function drop(e: DragEvent) {
     e.preventDefault();
@@ -484,8 +464,6 @@ export function useStudio(roomId: string) {
     draftFields,
     setDesignId,
     setView,
-    split,
-    setSplit,
     refine,
     setRefine,
     mode,

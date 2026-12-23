@@ -1,5 +1,6 @@
 import type { z } from "zod";
-import type { designInput, designModes, peopleOptions } from "./validation";
+import type { designInput } from "./validation";
+import type { designModes, peopleOptions } from "./design-options";
 import type { RoomGuideConstraints } from "./room-guide";
 import { scaleNotes } from "./scale";
 import { describeGuide, guideView } from "./guide-projection";

@@ -3,7 +3,7 @@ import { modalConfigured } from "../../lib/modal-reconstruction.server";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { requireUser, sameOrigin } from "../../lib/auth.server";
-import { handle } from "../../lib/http.server";
+import { changeOnly, handle } from "../../lib/http.server";
 import { load } from "../../lib/storage.server";
 import { reconstructionEngineAvailable } from "../../lib/colmap-runner.server";
 import {
@@ -20,8 +20,13 @@ export const Route = createFileRoute("/api/reconstruct")({
         handle(async () => {
           const user = await requireUser(request);
           const params = new URL(request.url).searchParams;
-          const room = await reconstructionRoom(user.sub, z.uuid().parse(params.get("roomId")));
           const resultId = params.get("resultId");
+          const statusOnly = params.get("statusOnly") === "1";
+          const room = await reconstructionRoom(
+            user.sub,
+            z.uuid().parse(params.get("roomId")),
+            !statusOnly && !resultId,
+          );
           if (resultId) {
             z.uuid().parse(resultId);
             if (room.reconstruction?.result?.id !== resultId)
@@ -31,7 +36,7 @@ export const Route = createFileRoute("/api/reconstruct")({
               throw new Response("Point cloud not found", { status: 404 });
             const data = await load(room.reconstruction.result.key + (download ? ".ply" : ""));
             if (!data) throw new Response("Reconstruction not found", { status: 404 });
-            return new Response(Buffer.from(data), {
+            return new Response(data as Uint8Array<ArrayBuffer>, {
               headers: {
                 ...(download
                   ? {
@@ -45,7 +50,7 @@ export const Route = createFileRoute("/api/reconstruct")({
           }
           return Response.json(
             {
-              room,
+              ...(statusOnly ? { reconstruction: room.reconstruction } : { room }),
               available: await reconstructionEngineAvailable(),
               aiAvailable: !!aiConnection().apiKey,
               modalAvailable: modalConfigured(),
@@ -58,7 +63,9 @@ export const Route = createFileRoute("/api/reconstruct")({
           sameOrigin(request);
           const user = await requireUser(request);
           return Response.json(
-            { room: await startReconstruction(user.sub, await request.json()) },
+            {
+              room: await startReconstruction(user.sub, await request.json(), changeOnly(request)),
+            },
             { status: 202 },
           );
         }),
@@ -66,14 +73,16 @@ export const Route = createFileRoute("/api/reconstruct")({
         handle(async () => {
           sameOrigin(request);
           const user = await requireUser(request);
-          return Response.json(await saveAiLayoutEdits(user.sub, await request.json()));
+          return Response.json(
+            await saveAiLayoutEdits(user.sub, await request.json(), changeOnly(request)),
+          );
         }),
       DELETE: ({ request }) =>
         handle(async () => {
           sameOrigin(request);
           const user = await requireUser(request);
           const input = z.object({ roomId: z.uuid(), jobId: z.uuid() }).parse(await request.json());
-          const room = await reconstructionRoom(user.sub, input.roomId);
+          const room = await reconstructionRoom(user.sub, input.roomId, false);
           if (room.reconstruction?.id !== input.jobId || room.reconstruction.status !== "running")
             throw new Response("That build is no longer running. Refresh to see its result.", {
               status: 409,

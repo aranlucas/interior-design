@@ -2,6 +2,8 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { attachAsset, deleteAsset, saveAssetPreview } from "./room-actions.server";
+import { load, rooms, saveRooms } from "./storage.server";
 
 const directory = mkdtempSync(join(tmpdir(), "roomform-previews-"));
 beforeAll(() => {
@@ -27,6 +29,68 @@ const jpeg = (width: number, height: number, fill = 0) =>
     0xff,
     0xd9,
   ]);
+
+it("keeps an uploaded thumbnail separate from the stage photo and removes both together", async () => {
+  const owner = "photo-owner";
+  const id = crypto.randomUUID();
+  await saveRooms(owner, [
+    {
+      id,
+      name: "Living room",
+      type: "Living room",
+      notes: "",
+      style: "",
+      assets: [],
+      designs: [],
+      createdAt: "",
+    },
+  ]);
+  const photo = jpeg(1600, 1200);
+  const preview = jpeg(256, 192);
+  const metadata = { name: "Sofa wall", kind: "room" as const };
+  await expect(attachAsset(owner, id, metadata, photo, "image/jpeg", photo)).rejects.toMatchObject({
+    status: 400,
+  });
+  expect((await rooms(owner))[0].assets).toEqual([]);
+  const room = await attachAsset(owner, id, metadata, photo, "image/jpeg", preview);
+  const asset = room.assets[0];
+  expect(await load(asset.key)).toEqual(photo);
+  expect(await load(asset.previewKey!)).toEqual(preview);
+  await deleteAsset(owner, id, asset.id);
+  expect(await load(asset.key)).toBeNull();
+  expect(await load(asset.previewKey!)).toBeNull();
+});
+
+it("backfills an existing reference only for its owner and keeps the first preview immutable", async () => {
+  const owner = "reference-owner";
+  const id = crypto.randomUUID();
+  const asset = {
+    id: crypto.randomUUID(),
+    name: "Desk",
+    key: "desk.png",
+    kind: "product" as const,
+  };
+  await saveRooms(owner, [
+    {
+      id,
+      name: "Study",
+      type: "Home office",
+      notes: "",
+      style: "",
+      assets: [asset],
+      designs: [],
+      createdAt: "",
+    },
+  ]);
+  const preview = jpeg(128, 256);
+  await expect(saveAssetPreview("other", id, asset.id, preview)).rejects.toMatchObject({
+    status: 404,
+  });
+  const key = await saveAssetPreview(owner, id, asset.id, preview);
+  await saveAssetPreview(owner, id, asset.id, jpeg(128, 256, 1));
+  expect((await rooms(owner))[0].assets).toEqual([{ ...asset, previewKey: key }]);
+  expect(await load(key)).toEqual(preview);
+});
 
 it("stores one small preview per design, rejects full-size images, and deletes it with the design", async () => {
   const s = await import("./storage.server");

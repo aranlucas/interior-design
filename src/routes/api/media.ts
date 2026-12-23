@@ -1,10 +1,25 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { requireUser } from "../../lib/auth.server";
+import { requireUser, sameOrigin } from "../../lib/auth.server";
 import { load, ownerPrefix } from "../../lib/storage.server";
 import { handle } from "../../lib/http.server";
+import { saveAssetPreview, previewBytes } from "../../lib/room-actions.server";
+import { uuid } from "../../lib/validation";
 export const Route = createFileRoute("/api/media")({
   server: {
     handlers: {
+      POST: ({ request }) =>
+        handle(async () => {
+          sameOrigin(request);
+          const user = await requireUser(request);
+          const form = await request.formData();
+          const previewKey = await saveAssetPreview(
+            user.sub,
+            uuid.parse(form.get("roomId")),
+            uuid.parse(form.get("assetId")),
+            await previewBytes(form.get("preview")),
+          );
+          return Response.json({ previewKey });
+        }),
       GET: ({ request }) =>
         handle(async () => {
           const u = await requireUser(request);

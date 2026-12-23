@@ -1,7 +1,7 @@
 import { aiConnection, aiProvider, layoutModel, requestModel } from "./ai-provider.server";
 import { generateText, Output } from "ai";
 import { z } from "zod";
-import type { designModes } from "./validation";
+import type { designModes } from "./design-options";
 
 export const layoutPlanSchema = z.object({
   roomEstimate: z.string().max(500),

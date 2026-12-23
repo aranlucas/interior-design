@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { getRouter } from "../router";
 import { getStudioBootstrap, getStudioRoom } from "./studio-bootstrap";
@@ -102,6 +103,7 @@ it("keeps the local dev auth bypass working", async () => {
 
 it("renders the actual signed-out route as a sign-in card without rooms", async () => {
   const readRooms = vi.spyOn(storage, "rooms");
+  const summaries = vi.spyOn(storage, "roomSummaries");
   const initial = await readStudio(new Request("https://roomform.test/"));
   vi.mocked(getStudioBootstrap).mockResolvedValue(initial);
   const router = getRouter();
@@ -115,7 +117,9 @@ it("renders the actual signed-out route as a sign-in card without rooms", async 
   expect(html).not.toContain('aria-label="Loading"');
   expect(html).not.toContain("New room");
   expect(readRooms).not.toHaveBeenCalled();
+  expect(summaries).not.toHaveBeenCalled();
   readRooms.mockRestore();
+  summaries.mockRestore();
   await router.options.context.studioData.db.cleanup();
   router.options.context.queryClient.clear();
 });
@@ -136,6 +140,36 @@ it("returns picker summaries without room details and enforces detail ownership"
     status: 404,
   });
 });
+it("isolates rooms by owner and returns independent copies of room details", async () => {
+  const sharedId = "same-id";
+  const alice = { ...room(sharedId), name: "Alice" };
+  const bob = { ...room(sharedId), name: "Bob" };
+  await saveRooms("alice", [alice]);
+  await saveRooms("bob", [bob]);
+  const draft = storage.roomById("alice", sharedId)!;
+  draft.assets.push({ id: "draft", key: "local", name: "Draft", kind: "room" });
+  storage.roomSummaries("alice")[0].name = "Unsaved";
+  expect(storage.roomById("alice", sharedId)).toEqual(alice);
+  expect(storage.roomById("bob", sharedId)).toEqual(bob);
+});
+
+it("refreshes summaries and details after writes from either SQLite connection", async () => {
+  const original = room("renamed");
+  await saveRooms("alice", [original]);
+  expect(storage.roomById("alice", original.id)?.name).toBe(original.name);
+  await saveRooms("alice", [{ ...original, name: "Updated" }]);
+  expect(storage.roomSummaries("alice")[0].name).toBe("Updated");
+  const other = new DatabaseSync(join(directory, "roomform.sqlite"));
+  try {
+    other
+      .prepare("UPDATE studio_rooms SET data=json_set(data, '$.name', ?) WHERE owner=? AND id=?")
+      .run("Restored", storage.ownerPrefix("alice"), original.id);
+    expect(storage.roomById("alice", original.id)?.name).toBe("Restored");
+  } finally {
+    other.close();
+  }
+});
+
 it("server-renders a room deep link with a room-specific cache and returns 404 for a missing room", async () => {
   const full = { ...room("deep-link"), notes: "Deep-link brief", measurements: "4 x 3 m" };
   vi.mocked(getStudioBootstrap).mockResolvedValue({

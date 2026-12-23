@@ -17,7 +17,7 @@ export default defineConfig(({ command }) => {
         },
       },
       tanstackStart(),
-      nitro({ preset: "node-server" }),
+      nitro({ preset: "node-server", compressPublicAssets: { gzip: true, brotli: true } }),
       react(),
     ],
     server: local ? { allowedHosts: [new URL(ENV.APP_URL).hostname] } : undefined,

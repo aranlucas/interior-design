@@ -66,8 +66,8 @@ it("rejects attachment to a full room without changing media or room records", a
 it("rolls back both blob and asset when the room record cannot be committed", async () => {
   const room = await createRoom();
   const connection = new DatabaseSync(join(directory, "roomform.sqlite"));
-  connection.exec(`CREATE TRIGGER reject_room_update BEFORE UPDATE ON objects
-    WHEN NEW.key LIKE '%/rooms.json' BEGIN SELECT RAISE(ABORT, 'room write failed'); END;`);
+  connection.exec(`CREATE TRIGGER reject_room_update BEFORE UPDATE ON studio_rooms
+    BEGIN SELECT RAISE(ABORT, 'room write failed'); END;`);
   try {
     await expect(
       attachAsset(owner, room.id, metadata, new Uint8Array([1]), "image/png"),

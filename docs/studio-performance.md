@@ -1,0 +1,114 @@
+# Studio performance
+
+## Local production measurements
+
+The baseline was commit `b1a1421`. Both builds used Node 26.14.0 and headless Chromium
+159 on the same machine. The fixture had 64 rooms. The room opened by direct link
+had eight 1600 × 1066 photos, 64 designs with previews, a completed generation job
+and a saved 80,000-point scene. The optimized copy also had stored photo thumbnails.
+
+Each figure is the median of five runs with a warm local server and fresh browser
+contexts at 1440 × 1040. Chromium simulated a 3× CPU slowdown, 40 ms latency,
+1.6 MB/s download and 0.64 MB/s upload. Transfer sizes use decimal units and
+exclude HTTP headers.
+
+| Measurement                    | Baseline | Optimized |
+| ------------------------------ | -------: | --------: |
+| Initial response bodies        |  7.52 MB |    734 KB |
+| JavaScript transferred         |  1.49 MB |    211 KB |
+| JavaScript after decompression |  1.49 MB |    765 KB |
+| Media transferred              |  2.45 MB |    397 KB |
+| Largest contentful paint       | 1,100 ms |    600 ms |
+| Studio controls enabled        | 2,486 ms |    622 ms |
+| 80 comparison slider updates   |   158 ms |      8 ms |
+
+The first 3D open took 894 ms from clicking **3D room** to the first WebGL draw.
+The saved point cloud transfers on demand. An older room without thumbnails can
+fetch originals near the filmstrip on its first visit. Compression also depends on
+what the server and any upstream proxy already provide. Field timings will vary.
+
+## How to check a change
+
+1. Use two production builds with equivalent copies of an isolated workspace.
+   Warm each server once, then use a fresh browser context for each measured load.
+   Keep the viewport and throttling fixed since lazy image loading depends on them.
+2. Open a room directly. Measure from navigation start to removal of `inert`
+   from the signed-in studio. Record the last largest-contentful-paint entry before
+   interaction. At network idle, sum `encodedBodySize` across the navigation and
+   resource entries. Use `decodedBodySize` to separate JavaScript removed from
+   startup from bytes saved by compression.
+3. Before opening 3D, check for zero WebGL canvases and zero reconstruction
+   requests. Open the saved scene, zoom, switch to Photo, then return. The
+   camera should stay in place. Changing a manual room's width should leave
+   its wall textures on the GPU.
+4. For a repeatable slider workload, open Compare, wait for both images and
+   dispatch 80 consecutive input events with values 1 through 80 in one task.
+   Check the divider ends at 80%. This measures synchronous handling time.
+   It excludes painting and cannot establish real-user interaction latency.
+
+The browser profiles used temporary fixtures and local authentication. They
+did not call an image provider or run a reconstruction.
+
+## SQLite writes
+
+A draft changes one room row. A star changes one design row. Sending the
+same values again leaves those rows untouched. Previews write their image
+and the matching record together. The studio requests only the fields it
+needs to confirm these edits. Older clients can still request a complete
+room. The [upgrade notes](../README.md#upgrading-an-existing-room-database)
+cover first access, backups and rollback.
+
+### Local write measurements
+
+The previous implementation stored the owner's rooms and design history
+together in a single JSON object. These measurements compare that code
+immediately before the storage change with the per-room and per-design
+tables. They include validation, SQLite access and commit on a local disk.
+They exclude network time, browser work, image encoding and the autosave
+delay.
+
+| Operation in a 64-room workspace |     Previous |  Current |
+| -------------------------------- | -----------: | -------: |
+| Autosave, median                 |      4.26 ms | 0.080 ms |
+| Autosave, 95th percentile        |      6.18 ms | 0.099 ms |
+| Attach a design preview, median  |      4.11 ms | 0.067 ms |
+| Star a design, median            |      3.54 ms | 0.061 ms |
+| WAL growth for 10 growing drafts | 17,427,632 B | 41,232 B |
+
+The selected room had 64 designs and each of the other 63 rooms had 24.
+Together they held 1,576 designs and 1.71 MB of metadata. With 128 rooms
+and 1,500 designs in the selected room, median autosave time went from
+15.37 ms to 0.070 ms. The 10 drafts still added 41,232 bytes to the log.
+The amount written can vary with the size of the edited row and the
+database page size.
+
+The first picker read, including conversion, took a median of 12.7 ms for
+64 rooms and 89 ms for the larger fixture. For 64 rooms, reading both the
+picker and selected room immediately after a write went from 1.53 ms to
+0.14 ms. Repeating those reads without a write previously benefited from
+an in-memory workspace cache. A warm picker read went from 0.005 ms to
+0.030 ms and a warm room read went from 0.054 ms to 0.065 ms. The server
+no longer retains the owner's full workspace between requests.
+
+### Repeating the write measurements
+
+1. Use a temporary database for each implementation. This run used Node
+   26.14.0, SQLite 3.54.1, WAL mode, 4096-byte pages and full synchronous
+   commits. Give each room eight photo records and each design a prompt,
+   media keys and generation settings. Keep fixture creation outside the
+   timed region.
+2. Run each action five times to warm up, then time 40 calls individually.
+   Grow a brief by one character per save, attach JPEG headers to different
+   designs and alternate a single star on and off. The tiny JPEG fixture
+   isolates metadata costs. Real previews also write their image bytes.
+   Alternate the order of the two builds and take the median of nine runs
+   for each statistic.
+3. To measure write volume separately, truncate the WAL with a checkpoint,
+   temporarily pause automatic checkpoints on the test connection and make
+   10 growing edits. Record the WAL file size, checkpoint and restore the
+   previous setting. The app keeps its normal checkpoint policy.
+4. For first access, put the original JSON object back in a fresh workspace
+   and time the first picker read. Use the median of seven trials. For
+   after-write reads, time just the picker and room lookup immediately
+   after each of 30 distinct edits following three warmups. Check the saved
+   content, ordered histories, database integrity and foreign keys.

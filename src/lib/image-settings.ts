@@ -1,16 +1,8 @@
-import { z } from "zod";
+export type ImageSettings = {
+  quality: (typeof qualityOptions)[number]["value"];
+  size: (typeof sizeOptions)[number]["value"];
+};
 
-export const imageQuality = z.enum(["low", "medium", "high", "xhigh", "max", "auto"]);
-export const imageSize = z.enum([
-  "photo",
-  "1536x1024",
-  "2048x1152",
-  "3840x2160",
-  "2160x3840",
-  "2048x2048",
-]);
-export const imageSettings = z.object({ quality: imageQuality, size: imageSize });
-export type ImageSettings = z.infer<typeof imageSettings>;
 // Draft quickly at the source photo's framing; "Render final" re-renders a chosen draft at max.
 export const defaultImageSettings: ImageSettings = { quality: "medium", size: "photo" };
 export const finalImageSettings: ImageSettings = { quality: "max", size: "photo" };

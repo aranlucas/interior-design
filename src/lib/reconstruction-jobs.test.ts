@@ -8,6 +8,11 @@ vi.mock("./colmap-runner.server", () => ({
   runColmap: vi.fn(),
 }));
 vi.mock("./ai-room-layout.server", () => ({ runAiRoomLayout: vi.fn() }));
+vi.mock("./modal-reconstruction.server", () => ({
+  modalConfigured: () => true,
+  runModal: vi.fn(),
+}));
+import { runModal } from "./modal-reconstruction.server";
 import { runColmap } from "./colmap-runner.server";
 import { runAiRoomLayout } from "./ai-room-layout.server";
 import { exampleAiRoomLayout } from "./ai-room-layout.fixture";
@@ -16,7 +21,7 @@ import {
   startReconstruction,
   cancelRoomReconstruction,
 } from "./reconstruction.server";
-import { rooms, save, saveRooms, load, mutateRooms } from "./storage.server";
+import { db, rooms, save, saveRooms, load, mutateRoom } from "./storage.server";
 import type { ReconstructedScene } from "./reconstruction";
 const directory = mkdtempSync(join(tmpdir(), "roomform-reconstruction-jobs-"));
 beforeAll(() => {
@@ -24,9 +29,9 @@ beforeAll(() => {
   vi.mocked(aiConfig).mockReturnValue(undefined);
 });
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
-async function fixture(owner: string) {
+async function fixture(owner: string, photoCount = 2) {
   const id = crypto.randomUUID();
-  const photoIds = [crypto.randomUUID(), crypto.randomUUID()];
+  const photoIds = Array.from({ length: photoCount }, () => crypto.randomUUID());
   const room = {
     id,
     name: "Room",
@@ -75,8 +80,8 @@ it("builds without an AI key, saves results after POST, rejects concurrent build
     status: 409,
   });
   await expect(reconstructionRoom("someone-else", room.id)).rejects.toMatchObject({ status: 404 });
-  await mutateRooms(owner, (all) => {
-    all[0].notes = "Edited during build";
+  await mutateRoom(owner, room.id, ({ room: target }) => {
+    target.notes = "Edited during build";
   });
   complete({ scene, components: 1 });
   await vi.waitFor(async () =>
@@ -94,6 +99,45 @@ it("builds without an AI key, saves results after POST, rejects concurrent build
   expect((await rooms(owner))[0].reconstruction?.result).toEqual(result.reconstruction?.result);
   expect(await load(result.reconstruction!.result!.key)).not.toBeNull();
 });
+it("replaces the dense download and preview together only when the room save succeeds", async () => {
+  const owner = "dense-replacement";
+  const { room, scene } = await fixture(owner, 3);
+  const dense = { ...scene, kind: "dense" as const };
+  const ply = new Uint8Array([112, 108, 121]);
+  const build = async (status: "succeeded" | "failed") => {
+    vi.mocked(runModal).mockResolvedValueOnce({
+      scene: dense,
+      components: 1,
+      ply,
+      pointCount: 540000,
+    });
+    await startReconstruction(owner, { roomId: room.id, mode: "modal" });
+    return vi.waitFor(async () => {
+      const job = (await rooms(owner))[0].reconstruction!;
+      expect(job.status).toBe(status);
+      return job.result!;
+    });
+  };
+  const first = await build("succeeded");
+  expect(first.pointCount).toBe(540000);
+  const objectCount = () => db().prepare("SELECT count(*) AS total FROM objects").get()?.total;
+  const before = objectCount();
+  db().exec(`CREATE TEMP TRIGGER fail_publish BEFORE UPDATE ON studio_rooms
+    WHEN json_extract(NEW.data, '$.reconstruction.status') = 'succeeded'
+    BEGIN SELECT RAISE(ABORT, 'simulated storage failure'); END`);
+  try {
+    expect(await build("failed")).toEqual(first);
+    expect(objectCount()).toBe(before);
+    expect(await load(first.key + ".ply")).toEqual(ply);
+    expect(JSON.parse(new TextDecoder().decode((await load(first.key))!))).toEqual(dense);
+  } finally {
+    db().exec("DROP TRIGGER fail_publish");
+  }
+  const next = await build("succeeded");
+  expect(await load(next.key + ".ply")).toEqual(ply);
+  expect(await load(first.key)).toBeNull();
+  expect(await load(first.key + ".ply")).toBeNull();
+});
 it("cancels only the owner's build and recovers interrupted saved jobs", async () => {
   const owner = "reconstruction-cancel";
   const { room } = await fixture(owner);
@@ -110,8 +154,8 @@ it("cancels only the owner's build and recovers interrupted saved jobs", async (
   await vi.waitFor(async () =>
     expect((await rooms(owner))[0].reconstruction?.status).toBe("cancelled"),
   );
-  await mutateRooms(owner, (all) => {
-    all[0].reconstruction = { ...started.reconstruction!, id: crypto.randomUUID() };
+  await mutateRoom(owner, room.id, ({ room: target }) => {
+    target.reconstruction = { ...started.reconstruction!, id: crypto.randomUUID() };
   });
   expect((await reconstructionRoom(owner, room.id)).reconstruction?.error).toContain("restart");
 });

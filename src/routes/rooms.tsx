@@ -1,7 +1,7 @@
 import { createFileRoute, Outlet } from "@tanstack/react-router";
 import { HydrationBoundary } from "@tanstack/react-db";
 import { getStudioBootstrap } from "../lib/studio-bootstrap";
-import { preloadStudio } from "../lib/studio-data";
+import { preloadStudio, studioHydration } from "../lib/studio-data";
 import { studioKeys } from "../lib/studio-queries";
 import { StudioFeedback } from "../lib/studio-feedback";
 export const Route = createFileRoute("/rooms")({
@@ -10,7 +10,7 @@ export const Route = createFileRoute("/rooms")({
       await preloadStudio(context.queryClient, context.studioData, await getStudioBootstrap());
     }
   },
-  loader: ({ context }) => ({ dbState: context.studioData.db.dehydrate() }),
+  loader: ({ context }) => ({ dbState: studioHydration(context.studioData) }),
   headers: () => ({ "Cache-Control": "private, no-store" }),
   component: RoomsLayout,
 });

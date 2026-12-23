@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { requireUser, sameOrigin } from "../../lib/auth.server";
-import { rooms } from "../../lib/storage.server";
+import { roomFields } from "../../lib/storage.server";
 import { attachAsset } from "../../lib/room-actions.server";
 import { importProduct } from "../../lib/product-import.server";
-import { handle } from "../../lib/http.server";
+import { changeOnly, handle } from "../../lib/http.server";
 import { z } from "zod";
 export const Route = createFileRoute("/api/import")({
   server: {
@@ -21,7 +21,7 @@ export const Route = createFileRoute("/api/import")({
               dimensions: z.string().trim().max(200).default(""),
             })
             .parse(await request.json());
-          const room = (await rooms(u.sub)).find((r) => r.id === input.roomId);
+          const room = roomFields(u.sub, input.roomId);
           if (!room) throw new Response("Room not found", { status: 404 });
           if (room.assets.length >= 16) throw new Error("A room can hold up to 16 photos.");
           const imported = await importProduct(input.url);
@@ -39,6 +39,8 @@ export const Route = createFileRoute("/api/import")({
               },
               imported.bytes,
               imported.type,
+              undefined,
+              changeOnly(request),
             ),
           );
         }),
