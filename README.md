@@ -24,7 +24,7 @@ The Vite integration loads and validates config for `npm run dev` and `npm run b
 
 Node 24.8+. Install with `npm ci`, then run `npm run dev:local` for a local studio without Bitwarden or login. SQLite data defaults to `.data/`; generation is disabled unless you configure [AI access](#ai-access). Override `DATA_DIR` or `APP_URL` as needed. When using `tailscale serve`, set `APP_URL` to the exact browser origin (for example, `https://host.tailnet.ts.net:8443`); its hostname is allowed by Vite and mutations require that origin.
 
-For the regular secrets-backed setup, save the bootstrap token in macOS Keychain or supply `BITWARDEN_ACCESS_TOKEN` in the environment, set `APP_URL` to the browser origin registered with the Auth client and `ALLOWED_USER_SUBS` to your shared Auth user ID, then run `npm run dev`. Validate with `npm run check`, `npm test`, `npm run lint`, and `npm run fmt:check`. Use `npm run fmt` to format and `npm run build` to build.
+For the regular secrets-backed setup, save the bootstrap token in macOS Keychain or supply `BITWARDEN_ACCESS_TOKEN` in the environment, set `APP_URL` to the browser origin registered with the Auth client and `ALLOWED_USER_SUBS` to your shared Auth user ID, then run `npm run dev`. Validate with [`npm run verify`](#reliability-validation). Use `npm run fmt` to format and `npm run build` to build.
 
 Photo reconstruction requires **COLMAP 4.x** on the server. On macOS, install it with `brew install colmap`; optionally set `COLMAP_BIN` to an executable path. The existing Railway configuration does not install COLMAP, so provision it in the production container before enabling automatic reconstruction. Local photo matching runs on the CPU. The optional Modal GPU method runs independently of the local COLMAP installation.
 
@@ -162,6 +162,14 @@ Product import reads metadata and images from public HTTPS pages, including Shop
 
 ## Reliability validation
 
-See [the behavior audit](docs/reliability-audit.md) for findings and scope. CI runs the existing checks/tests, a production build without external secrets, and `npm run test:e2e` using published `e2e` and its web engine. The browser journey creates a room, autosaves a brief, renames it, verifies persistence after reload, and deletes it. It uses an isolated `.data/e2e` SQLite database and the existing development auth bypass; no model calls or provider credentials are required. CI uploads browser failure evidence.
+See [the behavior audit](docs/reliability-audit.md) for findings and scope. CI runs the existing checks/tests, a production build without external secrets, and `npm run test:e2e` using published `e2e` and its web engine. The browser journey creates a room, autosaves a brief, renames it, verifies persistence after reload, and deletes it. A second journey uploads a photo, generates designs, recovers from a provider failure and checks the history after reload. The browser tests use an isolated `.data/e2e` SQLite database, the existing development auth bypass and a temporary home directory whose `ai.json` points at a loopback provider, so they never read your AI key or make a paid call. CI uploads browser failure evidence.
 
-For the same browser journey locally, use Node 26 (see `.node-version`), run `npm ci`, then run `npm run test:e2e:install` and `npm run test:e2e`. The installer downloads the web engine's pinned Chromium headless shell. On Linux, it may need package-manager privileges to install missing browser libraries. Use `ROOMFORM_LOCAL=true npm exec -- varlock load --agent` and `ROOMFORM_LOCAL=true npm run build` for the credential-free config and build checks.
+Run `npm run verify` for the same checks locally. It chains `check`, `test`, `lint`, `fmt:check`, a credential-free build, `test:smoke` and `test:e2e`, and takes 20–35 seconds on a recent laptop. Use Node 26 (see `.node-version`), run `npm ci`, then run `npm run test:e2e:install` once. The installer downloads the web engine's pinned Chromium headless shell. On Linux, it may need package-manager privileges to install missing browser libraries. `test:smoke` starts the existing `.output` build in production mode with throwaway data, so build first when you run it alone. Use `ROOMFORM_LOCAL=true npm run build` for that build and `ROOMFORM_LOCAL=true npm exec -- varlock load --agent` to inspect the credential-free config.
+
+`verify` does not cover real AI providers, shared Auth sign-in, COLMAP or Modal reconstruction, or a Railway deployment. The GPU worker's CPU geometry test is separate because it needs Python packages. Use Python 3.10–3.14; this PyCOLMAP release has no wheels for other versions:
+
+```bash
+python3 -m venv .data/stereo
+.data/stereo/bin/pip install modal==1.7.1 pycolmap==4.2.1 opencv-python-headless==5.1.0.95 pillow==11.3.0
+.data/stereo/bin/python scripts/gpu/test_dense.py
+```
