@@ -1,3 +1,4 @@
+import { modalConfigured } from "../../lib/modal-reconstruction.server";
 import { ENV } from "varlock/env";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
@@ -25,10 +26,21 @@ export const Route = createFileRoute("/api/reconstruct")({
             z.uuid().parse(resultId);
             if (room.reconstruction?.result?.id !== resultId)
               throw new Response("Reconstruction not found", { status: 404 });
-            const data = await load(room.reconstruction.result.key);
+            const download = params.get("format") === "ply";
+            if (download && room.reconstruction.result.kind !== "dense")
+              throw new Response("Point cloud not found", { status: 404 });
+            const data = await load(room.reconstruction.result.key + (download ? ".ply" : ""));
             if (!data) throw new Response("Reconstruction not found", { status: 404 });
             return new Response(Buffer.from(data), {
-              headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
+              headers: {
+                ...(download
+                  ? {
+                      "Content-Type": "application/octet-stream",
+                      "Content-Disposition": 'attachment; filename="room.ply"',
+                    }
+                  : { "Content-Type": "application/json" }),
+                "Cache-Control": "private, no-store",
+              },
             });
           }
           return Response.json(
@@ -36,6 +48,7 @@ export const Route = createFileRoute("/api/reconstruct")({
               room,
               available: await reconstructionEngineAvailable(),
               aiAvailable: !!ENV.OPENAI_API_KEY,
+              modalAvailable: modalConfigured(),
             },
             { headers: { "Cache-Control": "no-store" } },
           );

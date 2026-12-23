@@ -28,6 +28,18 @@ jobs:
           command=$(jq -er '.build.buildCommand' railway.json)
           bash -ec "$command"
           test -s .output/server/index.mjs
+      - name: Smoke test the Railway server and production auth boundary
+        env:
+          NODE_ENV: production
+          ROOMFORM_LOCAL: "true"
+          HOST: 127.0.0.1
+          PORT: "39177"
+        run: |
+          npm start &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "http://$HOST:$PORT/api/health" | jq -e '.ok == true'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "http://$HOST:$PORT/api/reconstruct")" = 401
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15

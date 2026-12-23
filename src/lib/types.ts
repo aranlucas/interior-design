@@ -61,7 +61,7 @@ export type ReconstructionResult = {
   registeredIds: string[];
   pointCount: number;
   components: number;
-  kind?: "sparse" | "ai-layout";
+  kind?: "sparse" | "ai-layout" | "dense";
   sourcePhotoIds?: string[];
   model?: string;
   fixtureCount?: number;
@@ -74,7 +74,7 @@ export type ReconstructionJob = {
   photoIds: string[];
   createdAt: string;
   updatedAt: string;
-  mode?: "classical" | "ai-layout";
+  mode?: "classical" | "ai-layout" | "modal";
   result?: ReconstructionResult;
 };
 export type Room = {

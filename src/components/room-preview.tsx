@@ -1,6 +1,6 @@
 import type { ReconstructionJob } from "../lib/types";
 import { lazy, Suspense, useState } from "react";
-import { Box, ImagePlus, LoaderCircle, Sparkles } from "lucide-react";
+import { Box, Cloud, Download, ImagePlus, LoaderCircle, Sparkles } from "lucide-react";
 import type { StudioState } from "../hooks/use-studio";
 import { useReconstruction } from "../hooks/use-reconstruction";
 import { reconstructionIsCurrent } from "../lib/reconstruction";
@@ -26,7 +26,11 @@ export default function RoomPreview({ state }: { state: StudioState }) {
           <p>Upload different angles. We’ll work out how they fit together.</p>
         </div>
         <span className={`room-method${aiResult ? " ai" : ""}`}>
-          {aiResult ? "AI-estimated" : "Photo reconstruction"}
+          {aiResult
+            ? "AI-estimated"
+            : result?.kind === "dense"
+              ? "Modal · Dense cloud"
+              : "Photo reconstruction"}
         </span>
       </div>
       <ReconstructionView
@@ -94,7 +98,7 @@ type PreviewProps = {
   busy: boolean;
   outdated: boolean;
 };
-type BuildMode = "classical" | "ai-layout";
+type BuildMode = "classical" | "ai-layout" | "modal";
 
 function ReconstructionView({ state, reconstruction, busy, outdated }: PreviewProps) {
   const { scene, saveLayout } = reconstruction;
@@ -153,7 +157,11 @@ function BuildControls({
   const [matching, setMatching] = useState(false);
   const [mode, setMode] = useState<BuildMode>(state.room!.reconstruction?.mode ?? "classical");
   const ready =
-    mode === "ai-layout" ? status.data?.aiAvailable === true : status.data?.available === true;
+    mode === "modal"
+      ? status.data?.modalAvailable === true
+      : mode === "ai-layout"
+        ? status.data?.aiAvailable === true
+        : status.data?.available === true;
   return (
     <div className="reconstruction-controls">
       <div className="segmented room-build-method" role="group" aria-label="Reconstruction method">
@@ -164,6 +172,9 @@ function BuildControls({
         >
           Photo matching
         </button>
+        <button disabled={busy} aria-pressed={mode === "modal"} onClick={() => setMode("modal")}>
+          <Cloud size={14} /> Modal GPU
+        </button>
         <button
           disabled={busy}
           aria-pressed={mode === "ai-layout"}
@@ -172,6 +183,12 @@ function BuildControls({
           <Sparkles size={13} /> AI-assisted
         </button>
       </div>
+      {mode === "modal" && (
+        <p className="room-help">
+          Build a dense point cloud from 3–12 overlapping views. This sends your room photos to
+          Modal and uses workspace credits. Charges may apply.
+        </p>
+      )}
       {mode === "ai-layout" && (
         <p className="room-help">
           AI analyzes up to eight room photos to estimate walls, openings, and fixtures. Your photos
@@ -194,14 +211,16 @@ function BuildControls({
         ready={ready}
       />
       <div className="room-build-actions">
-        <button
-          className="link-button"
-          disabled={state.photos.length < 2 || busy || mode === "ai-layout"}
-          aria-expanded={matching}
-          onClick={() => setMatching((v) => !v)}
-        >
-          {matching ? "Hide photo matching" : "Help match photo details"}
-        </button>
+        {mode === "classical" && (
+          <button
+            className="link-button"
+            disabled={state.photos.length < 2 || busy}
+            aria-expanded={matching}
+            onClick={() => setMatching((v) => !v)}
+          >
+            {matching ? "Hide photo matching" : "Help match photo details"}
+          </button>
+        )}
         <button className="link-button" aria-expanded={manual} onClick={toggleManual}>
           {manual ? "Hide manual layout" : "Use a manual layout"}
         </button>
@@ -239,9 +258,11 @@ function BuildStatus({
       </p>
       {status.data && !ready && (
         <p className="room-help" role="alert">
-          {mode === "ai-layout"
-            ? "AI-assisted builds aren’t configured on this server yet."
-            : "Photo reconstruction isn’t available on this server. You can still use a manual layout below."}
+          {mode === "modal"
+            ? "Modal isn’t configured on this server. Connect a Modal profile or set server credentials."
+            : mode === "ai-layout"
+              ? "AI-assisted builds aren’t configured on this server yet."
+              : "Photo reconstruction isn’t available on this server. You can still use a manual layout below."}
         </p>
       )}
       <ReconstructionWarnings result={result} outdated={outdated} />
@@ -282,7 +303,12 @@ function BuildActions({
       <button
         className="button primary"
         disabled={
-          busy || state.busy || !ready || state.photos.length < (mode === "ai-layout" ? 1 : 2)
+          busy ||
+          state.busy ||
+          !ready ||
+          (mode === "modal"
+            ? state.photos.length < 3 || state.photos.length > 12
+            : state.photos.length < (mode === "ai-layout" ? 1 : 2))
         }
         onClick={() => {
           build.reset();
@@ -292,11 +318,15 @@ function BuildActions({
         {busy ? <LoaderCircle size={16} className="spin" /> : <Box size={16} />}
         {busy
           ? "Building 3D room…"
-          : mode === "ai-layout"
-            ? "Build AI room layout"
-            : result
-              ? "Rebuild 3D room"
-              : "Build 3D room"}
+          : mode === "modal"
+            ? result
+              ? "Rebuild on Modal"
+              : "Build on Modal"
+            : mode === "ai-layout"
+              ? "Build AI room layout"
+              : result
+                ? "Rebuild 3D room"
+                : "Build 3D room"}
       </button>
       {busy ? (
         <button
@@ -316,6 +346,15 @@ function BuildActions({
           Add photos
         </button>
       )}
+      {result?.kind === "dense" && (
+        <a
+          className="button ghost"
+          download="room.ply"
+          href={`/api/reconstruct?roomId=${state.room!.id}&resultId=${result.id}&format=ply`}
+        >
+          <Download size={15} /> Download PLY
+        </a>
+      )}
       <span className="room-help">
         {state.photos.length} room photo{state.photos.length === 1 ? "" : "s"}
       </span>
@@ -330,9 +369,15 @@ function buildStatusMessage(
   photoCount: number,
 ) {
   if (busy) return job?.stage || "Starting…";
+  if (mode === "modal" && photoCount < 3)
+    return "Add at least three photos taken from different positions.";
+  if (mode === "modal" && photoCount > 12)
+    return "Reduce the room to 12 photos or fewer to use Modal.";
   const result = job?.result;
   if (result?.kind === "ai-layout")
     return `AI-estimated layout from ${result.sourcePhotoIds?.length ?? result.photoIds.length} source photos, ${result.fixtureCount ?? 0} fixtures`;
+  if (result?.kind === "dense")
+    return `${result.registeredIds.length} of ${result.photoIds.length} photos aligned · ${result.pointCount.toLocaleString()} points${result.pointCount > 200_000 ? " · Preview shows 200,000 points" : ""}`;
   if (result)
     return `${result.registeredIds.length} of ${result.photoIds.length} photos aligned, ${result.pointCount.toLocaleString()} recovered points`;
   if (mode === "ai-layout")
@@ -362,8 +407,7 @@ function ReconstructionWarnings({
         result.kind !== "ai-layout" &&
         result.registeredIds.length < result.photoIds.length && (
           <p className="room-help">
-            Some photos couldn’t be aligned. Add closer angles or help match photo details to
-            connect them.
+            Some photos couldn’t be aligned. Add closer angles with more shared details.
           </p>
         )}
       {result && result.components > 1 && (

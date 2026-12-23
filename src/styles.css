@@ -2131,3 +2131,15 @@ img {
     transition: none !important;
   }
 }
+
+@media (max-width: 540px) {
+  .room-build-method {
+    width: 100%;
+  }
+  .room-build-method button {
+    flex: 1;
+    padding: 0 4px;
+    height: 42px;
+    font-size: 12px;
+  }
+}

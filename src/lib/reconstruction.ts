@@ -22,7 +22,7 @@ export const photoMatchesInput = z
   );
 export const reconstructionInput = z.object({
   roomId: z.uuid(),
-  mode: z.enum(["classical", "ai-layout"]).default("classical"),
+  mode: z.enum(["classical", "ai-layout", "modal"]).default("classical"),
   matches: photoMatchesInput.optional(),
 });
 export type PhotoMatches = z.infer<typeof photoMatchesInput>;
@@ -39,7 +39,7 @@ export type RecoveredCamera = {
 };
 export type ReconstructedScene = {
   version: 1;
-  kind: "sparse" | "ai-layout";
+  kind: "sparse" | "ai-layout" | "dense";
   positions: number[];
   colors: number[];
   cameras: RecoveredCamera[];
