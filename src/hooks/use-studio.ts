@@ -1,4 +1,4 @@
-import { forEachInOrder } from "../lib/for-each-in-order";
+import { prepareOneAhead } from "../lib/for-each-in-order";
 import { focalLength35mm } from "../lib/exif";
 import { applyWatchedJob } from "../lib/watched-job";
 import { generationOptions, sessionOptions } from "../lib/studio-queries";
@@ -169,31 +169,39 @@ export function useStudio(roomId: string) {
     const id = room.id;
     const uploads = Array.from(files);
     await run(async () => {
-      await forEachInOrder(uploads, async (file) => {
-        // Compression re-encodes through a canvas and drops EXIF; read the lens first.
-        const focal =
-          kind === "room" && file.type === "image/jpeg"
-            ? focalLength35mm(new Uint8Array(await file.slice(0, 256_000).arrayBuffer()))
-            : undefined;
-        const { file: compressed, preview } = await compress(file);
-        const data = new FormData();
-        if (focal) data.set("focal35", String(focal));
-        data.set("roomId", id);
-        data.set("file", compressed);
-        if (preview) data.set("preview", preview, "preview.jpeg");
-        data.set("kind", kind);
-        data.set("name", name || file.name.replace(/\.[^.]+$/, ""));
-        if (url) data.set("url", url);
-        if (dimensions) data.set("dimensions", dimensions);
-        const r = await api<RoomFields>(studioUrls.roomChanges, { method: "PATCH", body: data });
-        await update(r);
-        if (kind !== "room")
-          setSelected((p) => [...p, r.assets[r.assets.length - 1].id].slice(-10));
-        else {
-          setBaseId((p) => p || r.assets.find((a) => a.kind === "room")?.id || "");
-          if (id === currentRoom.current) setView("photo");
-        }
-      });
+      await prepareOneAhead(
+        uploads,
+        async (file) => {
+          // Read the original JPEG's lens metadata while the browser decodes it.
+          const [header, { file: compressed, preview }] = await Promise.all([
+            kind === "room" && file.type === "image/jpeg"
+              ? file.slice(0, 256_000).arrayBuffer()
+              : undefined,
+            compress(file),
+          ]);
+          const focal = header && focalLength35mm(new Uint8Array(header));
+          const data = new FormData();
+          if (focal) data.set("focal35", String(focal));
+          data.set("roomId", id);
+          data.set("file", compressed);
+          if (preview) data.set("preview", preview, "preview.jpeg");
+          data.set("kind", kind);
+          data.set("name", name || file.name.replace(/\.[^.]+$/, ""));
+          if (url) data.set("url", url);
+          if (dimensions) data.set("dimensions", dimensions);
+          return data;
+        },
+        async (data) => {
+          const r = await api<RoomFields>(studioUrls.roomChanges, { method: "PATCH", body: data });
+          await update(r);
+          if (kind !== "room")
+            setSelected((p) => [...p, r.assets[r.assets.length - 1].id].slice(-10));
+          else {
+            setBaseId((p) => p || r.assets.find((a) => a.kind === "room")?.id || "");
+            if (id === currentRoom.current) setView("photo");
+          }
+        },
+      );
       setModal(null);
     });
   }

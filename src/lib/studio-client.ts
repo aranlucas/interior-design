@@ -144,7 +144,12 @@ function downscale(image: ImageBitmap | HTMLCanvasElement | HTMLImageElement, ed
 function jpeg(canvas: HTMLCanvasElement, quality: number) {
   return new Promise<Blob>((resolve, reject) =>
     canvas.toBlob(
-      (b) => (b ? resolve(b) : reject(new Error("Could not prepare photo."))),
+      (blob) => {
+        // Release the temporary canvas backing store before decoding the next file.
+        canvas.width = 0;
+        if (blob) resolve(blob);
+        else reject(new Error("Could not prepare photo."));
+      },
       "image/jpeg",
       quality,
     ),

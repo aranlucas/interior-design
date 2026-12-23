@@ -167,3 +167,17 @@ rings. Toggling the overlay hides and reuses up to three textures and meshes.
 Cameras outside the chosen set are evicted. In an eight-camera stress test,
 live photo textures stayed at three and navigating away released every photo
 texture and all 41 buffers allocated during the session.
+
+## Multi-photo uploads
+
+With six 4000 × 3000 JPEGs, preparation now runs one photo ahead of the
+pending upload. The app still sends one request at a time, keeps the selection
+order and stops on the first error. It can prepare one extra photo if a write
+fails. It never sends that photo after the failure.
+
+With the startup profile's network and CPU settings, median time from file
+selection to the final upload response went from 3,849 ms on `23e7da7` to
+3,443 ms. Without network throttling it went from 537 to 487 ms. Each figure
+uses five fresh Chromium sessions and a new room per batch. Each 3.6 MiB test
+file encoded to 314,455 bytes plus a thumbnail. A separate reload check covered
+the original JPEG lens tag, both saved image sizes and partial failure.
