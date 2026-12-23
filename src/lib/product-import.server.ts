@@ -1,36 +1,33 @@
-import { load } from "cheerio";
+import { parseProductPage, type ProductPage } from "./product-page";
 import { z } from "zod";
 import { extractProductDimensions, shopifySize } from "./product-dimensions";
 import { fetchPublic, publicUrl } from "./public-fetch.server";
 export function extractPageReference(html: string, pageUrl: URL) {
-  const $ = load(html);
+  return pageReference(parseProductPage(html), pageUrl);
+}
+function pageReference(page: ProductPage, pageUrl: URL) {
+  const { meta, primary } = page;
   const amazon =
     /(^|\.)amazon\.(com|ca|co\.uk|de|fr|it|es|co\.jp|com\.au|in|com\.br|com\.mx|nl|se|pl|ie|com\.be|eg|sg|sa|com\.tr|ae|cn)$/.test(
       pageUrl.hostname,
     );
-  if (
-    amazon &&
-    ($('#captchacharacters, form[action*="validateCaptcha"]').length ||
-      /robot check|amazon captcha/i.test($("title").text()))
-  )
+  if (amazon && (page.challenge || /robot check|amazon captcha/i.test(page.title)))
     throw new Error("Amazon blocked this product request. Upload the product photo instead.");
   const title = (
-    (amazon && $("#productTitle").first().text().trim()) ||
-    $('meta[property="og:title"]').attr("content") ||
-    $('meta[name="twitter:title"]').attr("content") ||
-    $("h1").first().text() ||
-    $("title").text()
+    (amazon && page.amazonTitle) ||
+    meta.get("og:title") ||
+    meta.get("twitter:title") ||
+    page.heading ||
+    page.title
   )
     .trim()
     .slice(0, 120);
   let image: string | undefined;
-  if (amazon) {
-    // Use the displayed product's image, rather than a recommendation or thumbnail.
-    const primary = $("#landingImage, #imgBlkFront, #ebooksImgBlkFront").first();
-    image = primary.attr("data-old-hires")?.trim();
+  if (amazon && primary) {
+    image = primary.hires?.trim();
     if (!image) {
       try {
-        const dynamic: unknown = JSON.parse(primary.attr("data-a-dynamic-image") || "{}");
+        const dynamic: unknown = JSON.parse(primary.dynamic || "{}");
         if (dynamic && typeof dynamic === "object" && !Array.isArray(dynamic)) {
           let largest = 0;
           for (const [url, size] of Object.entries(dynamic)) {
@@ -49,67 +46,30 @@ export function extractPageReference(html: string, pageUrl: URL) {
         /* The displayed image still works when the resolution map is malformed. */
       }
     }
-    image ||= primary.attr("data-src") || primary.attr("src");
+    image ||= primary.src;
     if (image && !/^https?:|^\/\//i.test(image)) image = undefined;
   }
   image ||=
-    $('meta[property="og:image:secure_url"]').attr("content") ||
-    $('meta[property="og:image"]').attr("content") ||
-    $('meta[name="twitter:image"]').attr("content") ||
-    $('meta[name="twitter:image:src"]').attr("content");
-  if (!image) {
-    $('script[type="application/ld+json"]').each((_i, el) => {
-      if (image) return;
-      try {
-        image = productImage(JSON.parse($(el).text()));
-      } catch {
-        /* A malformed structured-data block does not prevent other metadata from working. */
-      }
-    });
-  }
-  if (!image) {
-    const el = $('[itemprop="image"],main img,[role="main"] img')
-      .filter(
-        (_i, el) =>
-          !/logo|icon|badge|avatar|sprite/i.test(
-            ($(el).attr("alt") || "") + " " + ($(el).attr("src") || ""),
-          ),
-      )
-      .first();
-    image = el.attr("content") || el.attr("data-src") || el.attr("src");
-  }
+    meta.get("og:image:secure_url") ||
+    meta.get("og:image") ||
+    meta.get("twitter:image") ||
+    meta.get("twitter:image:src") ||
+    productImage(page.products) ||
+    page.fallback;
   if (!image)
     throw new Error("This page does not share a product image. Upload a reference photo instead.");
   const url = new URL(image, pageUrl);
   if (url.protocol === "http:") url.protocol = "https:";
   return { title, imageUrl: publicUrl(url) };
 }
-function productImage(value: unknown, depth = 0): string | undefined {
-  if (!value || typeof value !== "object" || depth > 6) return;
-  if (Array.isArray(value)) {
-    for (const entry of value) {
-      const image = productImage(entry, depth + 1);
-      if (image) return image;
-    }
-    return;
-  }
-  const obj = value as Record<string, unknown>;
-  if (
-    obj["@type"] === "Product" ||
-    (Array.isArray(obj["@type"]) && obj["@type"].includes("Product"))
-  ) {
+function productImage(products: ProductPage["products"]) {
+  for (const obj of products) {
     const image = Array.isArray(obj.image) ? obj.image[0] : obj.image;
-    if (typeof image === "string") return image;
+    if (typeof image === "string" && image) return image;
     if (image && typeof image === "object") {
-      const url =
-        (image as Record<string, unknown>).url || (image as Record<string, unknown>).contentUrl;
-      if (typeof url === "string") return url;
-    }
-  }
-  for (const child of Object.values(obj)) {
-    if (child && typeof child === "object") {
-      const image = productImage(child, depth + 1);
-      if (image) return image;
+      const data = image as Record<string, unknown>;
+      const url = data.url || data.contentUrl;
+      if (typeof url === "string" && url) return url;
     }
   }
 }
@@ -146,9 +106,10 @@ export async function importProduct(source: string) {
   if (!["text/html", "application/xhtml+xml"].includes(page.type))
     throw new Error("Use a product page or a JPG, PNG or WebP image link.");
   const html = page.bytes.toString();
-  let reference = extractPageReference(html, page.url);
+  const productPage = parseProductPage(html);
+  let reference = pageReference(productPage, page.url);
   let notes = "";
-  let dimensions = extractProductDimensions(html);
+  let dimensions = extractProductDimensions(productPage);
   let availableSizes: string[] = [];
   const variantId = url.searchParams.get("variant");
   if (
