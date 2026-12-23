@@ -12,7 +12,7 @@ export default {
         command: {
           executable: "npm",
           args: ["run", "dev:local"],
-          env: { ROOMFORM_LOCAL: "true", APP_URL: "http://localhost:3000", DATA_DIR: ".data/e2e" },
+          env: { APP_URL: "http://localhost:3000", DATA_DIR: ".data/e2e" },
           log: ".e2e/logs/app.log",
         },
       },
