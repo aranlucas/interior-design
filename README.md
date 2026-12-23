@@ -86,6 +86,8 @@ ZeroRouter receives photos, prompts, references and masks. Roomform pins `@opena
 
 The `roomform` service in the `roomform-storage` project deploys from `main`. To change infrastructure, link the production environment with `railway link -p roomform-storage -e production -s roomform`, edit `.railway/railway.ts`, and review `railway config plan --verbose` before running `railway config apply`. Keep the existing `roomform-sqlite` volume mounted at `/data`. Railway manages runtime variables separately. Rotate both Modal variables together before the deployment credential expires.
 
+Railway skips automatic deployments for empty pushes and changes limited to GitHub Actions workflows or Dependabot configuration. Any other changed file triggers deployment, including documentation, lockfiles and `.railway/` files. Use **Deploy Latest Commit** in Railway to redeploy manually.
+
 After deployment, verify `https://roomform.up.railway.app/api/health` returns 200, unsigned requests to `/api/reconstruct` return 401 and the sign-in redirect uses the registered callback below.
 
 CI boots the bundled server with temporary local configuration and production mode, checks the health endpoint, and confirms anonymous reconstruction requests return 401. Railway sets `ROOMFORM_LOCAL=true` only for the production build so Vite can bundle without resolving runtime credentials. Never set it as a service variable. At startup, `npm start` validates the runtime configuration through Varlock. Before deploying, supply `BITWARDEN_ACCESS_TOKEN`, `AUTH_CLIENT_ID`, `ALLOWED_USER_SUBS`, and `APP_URL` (see [Authentication](#authentication)).

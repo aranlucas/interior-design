@@ -18,6 +18,12 @@ export default defineRailway(() => {
       buildCommand,
       buildEnvironment: "V3",
       builder: "RAILPACK",
+      watchPatterns: [
+        "**",
+        "!/.github/workflows/**",
+        "!/.github/dependabot.yml",
+        "!/.github/dependabot.yaml",
+      ],
     },
     replicas: { "us-west2": 1 },
     deploy: {
