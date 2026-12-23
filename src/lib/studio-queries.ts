@@ -1,7 +1,8 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api, studioUrls, type Session } from "./studio-client";
 import { getStudioRooms, getStudioRoom } from "./studio-bootstrap";
-import type { GenerationJob, Room } from "./types";
+import type { StudioRoom } from "./design-history";
+import type { GenerationJob } from "./types";
 
 // These endpoints describe the authenticated workspace. Generation is account-wide,
 // not per room: the API returns the account's latest job. Logout reloads the app.
@@ -21,7 +22,7 @@ const studioReadOptions = {
   refetchOnReconnect: false,
 } as const;
 
-export type GenerationResult = { job: GenerationJob | null; room?: Room };
+export type GenerationResult = { job: GenerationJob | null; room?: StudioRoom };
 export const generationInterval = (result: GenerationResult | undefined) =>
   result?.job?.status === "running" ? 3000 : false;
 
@@ -51,7 +52,7 @@ export const generationOptions = () =>
         previous?.job?.status === "running"
           ? studioUrls.generation
           : `${studioUrls.generation}?statusOnly=1`;
-      return api<GenerationResult>(url, { signal });
+      return api<GenerationResult>(url, { signal, headers: { "X-Roomform-History": "summary" } });
     },
     // Generation is deliberately not prefetched or polled on the server.
     enabled: typeof window !== "undefined",

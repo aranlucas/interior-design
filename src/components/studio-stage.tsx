@@ -1,5 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
+import { getStudioDesign } from "../lib/studio-bootstrap";
 import { useHydrated } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, type SyntheticEvent } from "react";
 import {
   Brush,
   Clapperboard,
@@ -136,7 +138,7 @@ export function StudioStage({ state }: { state: StudioState }) {
           onClose={() => setVideo(false)}
         />
       )}
-      <DesignDetails active={active} />
+      {active && <DesignDetails key={active.id} roomId={room.id} active={active} />}
       <Filmstrips state={state} />
     </section>
   );
@@ -239,91 +241,129 @@ function StageTabs({
   );
 }
 
-function DesignDetails({ active }: Pick<StudioState, "active">) {
+function DesignDetails({
+  active,
+  roomId,
+}: {
+  active: NonNullable<StudioState["active"]>;
+  roomId: string;
+}) {
   const hydrated = useHydrated();
+  const [inspect, setInspect] = useState(false);
+  const query = useQuery({
+    queryKey: ["studio", "design-info", roomId, active.id],
+    queryFn: ({ signal }) => getStudioDesign({ data: { roomId, designId: active.id }, signal }),
+    enabled: inspect && !("prompt" in active),
+    staleTime: Infinity,
+    retry: 1,
+  });
+  // The selected image, star and preview always come from the live room.
+  // Only read immutable generation details from this per-design cache.
+  const detail = "prompt" in active ? active : query.data;
+  const onToggle = (event: SyntheticEvent<HTMLDetailsElement>) => {
+    if (event.currentTarget.open) setInspect(true);
+  };
+  const pending = query.isError ? (
+    <p>
+      Could not load design details.{" "}
+      <button type="button" className="link-button" onClick={() => void query.refetch()}>
+        Retry
+      </button>
+    </p>
+  ) : (
+    <p role="status">Loading details…</p>
+  );
   return (
     <>
-      {active && (
-        <dl className="title-block" aria-label="Design details">
-          <div>
-            <dt>Mode</dt>
-            <dd>{modeLabel(active.mode)}</dd>
-          </div>
-          {active.generation && (
-            <>
-              <div>
-                <dt>Quality</dt>
-                <dd>{qualityLabel(active.generation.quality)}</dd>
-              </div>
-              <div>
-                <dt>Size</dt>
-                <dd className="num">{active.generation.size.replace("x", " × ")}</dd>
-              </div>
-            </>
-          )}
-          <div>
-            <dt>Created</dt>
-            <dd className="num">
-              <time dateTime={active.createdAt}>{formatCreated(active.createdAt, hydrated)}</time>
-            </dd>
-          </div>
-        </dl>
-      )}
-      {(active?.guide || active?.plan || active?.generation) && (
+      <dl className="title-block" aria-label="Design details">
+        <div>
+          <dt>Mode</dt>
+          <dd>{modeLabel(active.mode)}</dd>
+        </div>
+        {active.generation && (
+          <>
+            <div>
+              <dt>Quality</dt>
+              <dd>{qualityLabel(active.generation.quality)}</dd>
+            </div>
+            <div>
+              <dt>Size</dt>
+              <dd className="num">{active.generation.size.replace("x", " × ")}</dd>
+            </div>
+          </>
+        )}
+        <div>
+          <dt>Created</dt>
+          <dd className="num">
+            <time dateTime={active.createdAt}>{formatCreated(active.createdAt, hydrated)}</time>
+          </dd>
+        </div>
+      </dl>
+      {(active.guide || active.plan || active.generation) && (
         <div className="stage-meta">
-          {active?.guide && (
-            <details className="design-guide-evidence">
+          {active.guide && (
+            <details className="design-guide-evidence" onToggle={onToggle}>
               <summary>3D guide and source evidence</summary>
-              <div>
-                <a href={assetUrl(active.guide.key)} target="_blank" rel="noreferrer">
-                  <img
-                    src={assetUrl(active.guide.key)}
-                    alt="Saved 3D camera guide"
-                    loading="lazy"
-                  />
-                </a>
-                <p>
-                  Guided by AI layout {active.guide.resultId}. Geometry and unseen areas are
-                  estimates. {active.guide.photoIds.length} original photos supplied appearance
-                  evidence; {active.guide.assetIds.length} selected references. Style:{" "}
-                  {active.guide.style}.
-                </p>
-                <p>
-                  Brief:{" "}
-                  {active.prompt ||
-                    "Create a cohesive, comfortable, thoughtfully furnished interior."}
-                </p>
-                <a
-                  className="link-button"
-                  href={assetUrl(active.guide.layoutKey)}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Inspect saved architectural constraints
-                </a>
-              </div>
-            </details>
-          )}
-          {active?.plan && (
-            <details className="plan">
-              <summary>Layout plan</summary>
-              <p>{active.plan}</p>
-            </details>
-          )}
-          {active?.generation && (
-            <details className="design-details">
-              <summary>Model and cost</summary>
-              <p>{active.generation.model}</p>
-              {active.generation.outputTokens !== undefined && (
-                <p>
-                  {active.generation.outputTokens.toLocaleString()} output tokens
-                  {active.generation.outputCostUsd !== undefined &&
-                    `, $${active.generation.outputCostUsd.toFixed(4)} image output`}
-                  . Input tokens are billed separately.
-                </p>
+              {detail?.guide ? (
+                <div>
+                  <a href={assetUrl(detail.guide.key)} target="_blank" rel="noreferrer">
+                    <img
+                      src={assetUrl(detail.guide.key)}
+                      alt="Saved 3D camera guide"
+                      loading="lazy"
+                    />
+                  </a>
+                  <p>
+                    Guided by AI layout {detail.guide.resultId}. Geometry and unseen areas are
+                    estimates. {detail.guide.photoIds.length} original photos supplied appearance
+                    evidence; {detail.guide.assetIds.length} selected references. Style:{" "}
+                    {detail.guide.style}.
+                  </p>
+                  <p>
+                    Brief:{" "}
+                    {detail.prompt ||
+                      "Create a cohesive, comfortable, thoughtfully furnished interior."}
+                  </p>
+                  <a
+                    className="link-button"
+                    href={assetUrl(detail.guide.layoutKey)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Inspect saved architectural constraints
+                  </a>
+                </div>
+              ) : (
+                pending
               )}
-              {active.promptKey && (
-                <DesignPrompt key={active.promptKey} promptKey={active.promptKey} />
+            </details>
+          )}
+          {active.plan && (
+            <details className="plan" onToggle={onToggle}>
+              <summary>Layout plan</summary>
+              {detail ? <p>{detail.plan}</p> : pending}
+            </details>
+          )}
+          {active.generation && (
+            <details className="design-details" onToggle={onToggle}>
+              <summary>Model and cost</summary>
+              {detail?.generation ? (
+                <>
+                  <p>{detail.generation.model}</p>
+                  {detail.generation.outputTokens !== undefined && (
+                    <p>
+                      {detail.generation.outputTokens.toLocaleString()} output tokens
+                      {detail.generation.outputCostUsd !== undefined &&
+                        `, $${detail.generation.outputCostUsd.toFixed(4)} image output`}
+                      . Input tokens are billed separately.
+                    </p>
+                  )}
+                  {detail.promptKey && (
+                    <DesignPrompt key={detail.promptKey} promptKey={detail.promptKey} />
+                  )}
+                </>
+              ) : (
+                pending
               )}
             </details>
           )}

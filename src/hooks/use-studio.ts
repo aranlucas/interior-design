@@ -19,6 +19,7 @@ import { useStudioError } from "../lib/studio-feedback";
 import { useRoomDrafts } from "./use-room-drafts";
 import type { RoomGuide } from "../lib/room-guide";
 import type { Room, RoomFields, Asset, Design } from "../lib/types";
+import { designImage, type StudioRoom } from "../lib/design-history";
 import {
   api,
   studioUrls,
@@ -30,13 +31,19 @@ import {
   type Lighting,
   type Orientation,
 } from "../lib/studio-client";
-function studioSelection(room: Room | undefined, baseId: string, designId: string, view: View) {
+function studioSelection(
+  room: StudioRoom | undefined,
+  baseId: string,
+  designId: string,
+  view: View,
+) {
   const photos = room?.assets.filter((a) => a.kind === "room") || [];
   const refs = room?.assets.filter((a) => a.kind !== "room") || [];
   const base = photos.find((a) => a.id === baseId) || photos[0];
-  const design =
+  const selected =
     room?.designs.find((d) => d.id === designId) ||
     room?.designs.find((d) => d.baseId === base?.id);
+  const design = selected && designImage(selected, room?.mediaPrefix);
   const shown = view === "room" ? "room" : design ? view : "photo";
   const active = shown === "design" || shown === "compare" ? design : undefined;
   const before = design && photos.find((a) => a.id === design.baseId);
@@ -398,7 +405,7 @@ export function useStudio(roomId: string) {
       setStarting(false);
     }
   }
-  async function renderFinal(design: Design) {
+  async function renderFinal(design: Pick<Design, "id">) {
     if (!room) return;
     setStarting(true);
     setError("");
@@ -416,7 +423,7 @@ export function useStudio(roomId: string) {
     }
   }
   async function submitEdit(
-    design: Design,
+    design: Pick<Design, "id">,
     instruction: string,
     mask: Blob,
     assetIds: string[] = [],

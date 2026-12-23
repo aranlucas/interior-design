@@ -11,7 +11,13 @@ import { renderToString } from "react-dom/server";
 import { createElement } from "react";
 import { DbProvider, HydrationBoundary, useLiveQuery } from "@tanstack/react-db";
 import { createStudioData, preloadStudio, studioRoomsQuery } from "./studio-data";
-import { browserSession, readStudio, readStudioRoom } from "./studio-bootstrap.server";
+import { designImage } from "./design-history";
+import {
+  browserSession,
+  readStudio,
+  readStudioRoom,
+  readStudioDesign,
+} from "./studio-bootstrap.server";
 import { configureAuth, signedRequest } from "./mock-oidc";
 import * as storage from "./storage.server";
 import { saveRooms } from "./storage.server";
@@ -149,6 +155,65 @@ it("returns picker summaries without room details and enforces detail ownership"
   await expect(readStudioRoom(request, "someone-elses-room")).rejects.toMatchObject({
     status: 404,
   });
+});
+it("keeps long histories browsable while deferring private details to the owning account", async () => {
+  const owner = await signedRequest("alice");
+  const shared = room("history");
+  const prefix = storage.ownerPrefix("alice") + "history/";
+  const oldest = {
+    id: "original",
+    baseId: "before",
+    createdAt: "2025-01-01",
+    prompt: "Use ash veneer",
+    key: prefix + "original.png",
+    previewKey: prefix + "original-preview.jpeg",
+    plan: "Preserve the pantry",
+    starred: true,
+  };
+  const imported = {
+    ...oldest,
+    id: "imported",
+    key: prefix + "custom.png",
+    previewKey: prefix + "small.jpg",
+  };
+  const unprocessed = {
+    ...oldest,
+    id: "without-preview",
+    key: prefix + "without-preview.png",
+    previewKey: undefined,
+  };
+  shared.designs = [
+    ...Array.from({ length: 40 }, (_, i) => ({
+      id: "d" + i,
+      baseId: "before",
+      createdAt: "2025-12-21",
+      prompt: "Add a pendant",
+      key: prefix + i + ".png",
+    })),
+    imported,
+    unprocessed,
+    oldest,
+  ];
+  await saveRooms("alice", [shared]);
+  await saveRooms("bob", [room(shared.id)]);
+  const initial = await readStudioRoom(owner, shared.id);
+  expect(initial.designs[0]).toEqual(shared.designs[0]);
+  expect(initial.designs.at(-1)).toMatchObject({ id: oldest.id, baseId: "before", starred: true });
+  expect(JSON.stringify(initial)).not.toContain(oldest.prompt);
+  expect(JSON.stringify(initial)).not.toContain(oldest.plan);
+  const visible = initial.designs.slice(-3).map((entry) => designImage(entry, initial.mediaPrefix));
+  expect(visible.map((d) => [d.key, d.previewKey])).toEqual([
+    [imported.key, imported.previewKey],
+    [unprocessed.key, undefined],
+    [oldest.key, oldest.previewKey],
+  ]);
+  expect(await readStudioDesign(owner, shared.id, oldest.id)).toEqual(oldest);
+  await expect(
+    readStudioDesign(await signedRequest("bob"), shared.id, oldest.id),
+  ).rejects.toMatchObject({ status: 404 });
+  await expect(
+    readStudioDesign(new Request("https://roomform.test/"), shared.id, oldest.id),
+  ).rejects.toMatchObject({ status: 404 });
 });
 it("isolates rooms by owner and returns independent copies of room details", async () => {
   const sharedId = "same-id";

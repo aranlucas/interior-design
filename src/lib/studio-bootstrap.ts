@@ -4,6 +4,7 @@ import {
   browserSession,
   readStudio,
   readStudioRooms,
+  readStudioDesign,
   readStudioRoom,
 } from "./studio-bootstrap.server";
 
@@ -26,4 +27,15 @@ export const getStudioRoom = createServerFn({ method: "GET" })
   .handler(async ({ data: id }) => {
     setResponseHeader("Cache-Control", "private, no-store");
     return readStudioRoom(getRequest(), id);
+  });
+
+export const getStudioDesign = createServerFn({ method: "GET" })
+  .validator((input: { roomId: string; designId: string }) => {
+    if (typeof input?.roomId !== "string" || typeof input.designId !== "string")
+      throw new Error("Invalid design ID");
+    return input;
+  })
+  .handler(async ({ data }) => {
+    setResponseHeader("Cache-Control", "private, no-store");
+    return readStudioDesign(getRequest(), data.roomId, data.designId);
   });

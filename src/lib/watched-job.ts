@@ -1,6 +1,6 @@
 import type { GenerationJob } from "./types";
 import type { GenerationResult } from "./studio-queries";
-import type { Room } from "./types";
+import type { StudioRoom } from "./design-history";
 // A terminal job discovered on load belongs to an earlier visit, not this tab.
 function observeJob(watching: string | undefined, job: GenerationJob | null) {
   if (job?.status === "running") return { watching: job.id, act: false };
@@ -12,7 +12,7 @@ export async function applyWatchedJob(
   watching: { current: string | undefined },
   result: GenerationResult,
   actions: {
-    update: (room: Room) => Promise<unknown>;
+    update: (room: StudioRoom) => Promise<unknown>;
     currentRoom: () => string;
     showDesign: (id: string) => void;
     onError: (message: string) => void;

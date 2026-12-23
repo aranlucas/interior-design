@@ -12,7 +12,7 @@ export function DesignEditor({
   onClose,
 }: {
   state: StudioState;
-  design: Design;
+  design: Pick<Design, "id" | "key">;
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
