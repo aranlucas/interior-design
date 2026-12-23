@@ -123,7 +123,7 @@ export async function previewBytes(file: FormDataEntryValue | null) {
 }
 
 /** Preview URLs are immutable. Two tabs backfilling the same item must keep the first JPEG. */
-function attachPreview(
+export function attachPreview(
   owner: string,
   roomId: string,
   item: { id: string; previewKey?: string },

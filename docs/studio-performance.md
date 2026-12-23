@@ -243,6 +243,33 @@ The CPU tests in `scripts/gpu/test_dense.py` check known depth for close
 views and for views that only overlap through the middle camera. They run
 without a Modal token or a GPU.
 
+## Generated design thumbnails
+
+The server prepares a JPEG up to 320 px across for each generated PNG,
+including brush edits and final renders. Sharp loads on the first eligible
+image. Decoding runs outside the SQLite transaction, one design at a time.
+The job stages the full PNGs and keeps only the small previews until it
+publishes the batch. An encoding failure leaves the original available to
+the browser's existing preview path.
+
+On the same throttled browser profile, open a room with a placeholder photo
+on stage and eight newly generated 1536 × 1024 designs. A loopback provider
+returned the same 1,673,794-byte PNG under eight distinct keys. Reset the
+preview state before each baseline visit. Across five fresh browser contexts
+per build, median time from navigation to all eight strip images decoding
+fell from 8.97 s on `68b23d8` to 0.50 s. The strip fetched 85,504 bytes
+instead of 13,390,352 and made zero preview uploads instead of eight.
+In five more runs per build, selecting the first design immediately after
+hydration brought up the full PNG in 1.61 s, down from 6.98 s. All originals
+matched the provider's output byte for byte.
+
+The tradeoff is server work at generation time. With this local provider,
+warm median time from submission to completion of eight variations increased
+from 67 to 217 ms over five runs per build. This includes polling every
+20 ms. A separate cold batch of eight 3840 × 2160 PNGs, each 8,415,558
+bytes, took 1.34 s versus 0.40 s. Peak sampled server RSS was 369 MiB
+versus 339 MiB. These numbers exclude real inference and remote network time.
+
 ## Autosaves during photo downloads
 
 The server sends large media in 64 KiB chunks. It yields to other requests
@@ -251,7 +278,7 @@ reader releases its turn. The server still checks the signed-in owner, loads
 the original SQLite object and preserves private immutable caching.
 
 For a local production test, load four distinct JPEG keys at once. Each held
-1,264,107 bytes. Send a growing draft to the same room four milliseconds
+1,264,107 bytes. Send a changed draft to the same room four milliseconds
 later, verify the saved text and compare the downloaded bytes with the source.
 Across 21 warm requests per build, median time for that save went from 41.8 ms
 on `5cdfb2e` to 2.2 ms. The downloads finished together in 45.9 and 47.8 ms,

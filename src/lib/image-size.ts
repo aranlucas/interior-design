@@ -56,11 +56,12 @@ export function webpDimensions(bytes: Uint8Array) {
 export function imageDimensions(bytes: Uint8Array) {
   return jpegDimensions(bytes) ?? pngDimensions(bytes) ?? webpDimensions(bytes);
 }
+export const maxOutputPixels = 8_294_400;
 export function outputSize(bytes: Uint8Array): `${number}x${number}` {
   const dimensions = imageDimensions(bytes);
   if (!dimensions) return "3840x2160";
   const ratio = Math.max(1 / 3, Math.min(3, dimensions.width / dimensions.height));
-  const height = Math.min(3840, 3840 / ratio, Math.sqrt(8_294_400 / ratio));
+  const height = Math.min(3840, 3840 / ratio, Math.sqrt(maxOutputPixels / ratio));
   // Round down to meet the API's edge, pixel-count, and multiple-of-16 limits.
   const width = Math.floor((height * ratio) / 16) * 16;
   const roundedHeight = Math.floor(height / 16) * 16;
