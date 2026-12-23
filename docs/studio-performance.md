@@ -188,6 +188,37 @@ Cameras outside the chosen set are evicted. In an eight-camera stress test,
 live photo textures stayed at three and navigating away released every photo
 texture and all 41 buffers allocated during the session.
 
+### Overlapping photo decoding and surface projection
+
+The reconstructed viewer sends point positions to one worker on the first
+**Fill gaps** request. The worker projects the current cameras while the
+browser decodes the photos. A newer selection replaces any waiting batch.
+Worker startup failures fall back to the same calculation on the main
+thread. Both the reconstructed and manual viewers request images in the
+same mode as the stage, so the browser can reuse a displayed photo.
+
+To measure the whole draw, use the 200,000-point scene above, a packed
+preview and three 1600 × 1200 JPEGs of 314,455 bytes each. Start with the
+first photo on stage. After all three meshes draw, insert a WebGL 2 fence,
+flush and check it with a zero timeout every 3 ms until signalled. This
+includes GPU work and polling delay but excludes display scanout.
+
+These are medians from alternating local Chromium runs at 3× CPU slowdown.
+The network profile adds 40 ms latency and limits downloads to 1.6 MB/s.
+
+| First fill through fence completion | Runs per build | `e857d10` | Parallel projection |
+| ----------------------------------- | -------------: | --------: | ------------------: |
+| Apple M5, Metal, loopback           |              9 |    169 ms |              125 ms |
+| Apple M5, Metal, network profile    |              7 |    710 ms |              522 ms |
+| SwiftShader, loopback               |              7 |    497 ms |              339 ms |
+
+On the network profile the selected mesh's first draw command moved from
+561 to 150 ms. One full photo download was avoided. On Metal loopback, the
+same command moved from 96 to 113 ms as nearby photos shared one frame.
+The longest main-thread task during fill fell from 65 ms to below the
+50 ms reporting threshold on Metal. On SwiftShader the longest task rose
+from 219 to 265 ms even though the full scene finished sooner.
+
 ### Dense preview storage and transfer
 
 Dense previews with at least 1,024 points can use the versioned point format.

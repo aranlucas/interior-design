@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { BufferAttribute, Quaternion, Vector3 } from "three";
+import { BufferAttribute } from "three";
 import type { RecoveredCamera } from "./reconstruction";
 import { completeDepth, roomSurface } from "./room-surface";
 
@@ -41,14 +41,8 @@ it("limits supporting views to nearby gaps while allowing a wider fill in the se
     position: [0, 0, 0],
     rotation: [0, 0, 0, 1],
   };
-  const { geometry, supportCount } = roomSurface(
-    new BufferAttribute(new Float32Array(stripe), 3),
-    new Vector3(),
-    new Quaternion(),
-    pose,
-  );
-  const points = geometry.getAttribute("position");
-  const faces = geometry.index!.array;
+  const { vertices, indices: faces, supportCount } = roomSurface(new Float32Array(stripe), pose);
+  const points = new BufferAttribute(vertices, 3);
   expect(supportCount).toBeGreaterThan(0);
   expect(supportCount % 3).toBe(0);
   expect(faces.subarray(0, supportCount).some((i) => Math.abs(points.getX(i)) > 0.04)).toBe(false);

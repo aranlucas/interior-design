@@ -1,4 +1,5 @@
-import * as THREE from "three";
+import { Vector3 } from "three/src/math/Vector3.js";
+import { Quaternion } from "three/src/math/Quaternion.js";
 import type { RecoveredCamera } from "./reconstruction";
 
 // Propagate the local median into holes, one ring at a time. A bounded radius
@@ -65,20 +66,17 @@ export function completeDepth(
 
 // Reproject the multi-view cloud into a recovered camera, keeping the nearest
 // depth in each cell. The mesh remains in world space when the user orbits.
-export function roomSurface(
-  points: THREE.BufferAttribute,
-  position: THREE.Vector3,
-  rotation: THREE.Quaternion,
-  pose: RecoveredCamera,
-) {
+export function roomSurface(points: Float32Array, pose: RecoveredCamera) {
+  const position = new Vector3(...pose.position);
+  const rotation = new Quaternion(...pose.rotation);
   const scale = 224 / Math.max(pose.width, pose.height);
   const width = Math.max(2, Math.round(pose.width * scale)),
     height = Math.max(2, Math.round(pose.height * scale));
   const samples = new Float32Array(width * height);
   const inverse = rotation.clone().invert(),
-    p = new THREE.Vector3();
-  for (let i = 0; i < points.count; i++) {
-    p.fromBufferAttribute(points, i).sub(position).applyQuaternion(inverse);
+    p = new Vector3();
+  for (let i = 0; i < points.length; i += 3) {
+    p.fromArray(points, i).sub(position).applyQuaternion(inverse);
     if (p.z <= 0) continue;
     const x = Math.round(((pose.cx + (pose.fx * p.x) / p.z) * (width - 1)) / pose.width);
     const y = Math.round(((pose.cy + (pose.fy * p.y) / p.z) * (height - 1)) / pose.height);
@@ -136,11 +134,9 @@ export function roomSurface(
       face(i - width, i - 1, i);
     }
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(vertices, 3));
-  geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
   indices.copyWithin(shared, extra);
   const used = shared + indices.length - extra;
-  geometry.setIndex(new THREE.BufferAttribute(indices.subarray(0, used), 1));
-  return { geometry, supportCount: shared };
+  return { vertices, uv, indices: indices.subarray(0, used), supportCount: shared };
 }
+
+export type SurfaceBuffers = ReturnType<typeof roomSurface>;
