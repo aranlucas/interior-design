@@ -1,6 +1,6 @@
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
-import { packedSuffix, packPoints } from "./dense-preview";
+import { minPackedPoints, packedSuffix, packPoints, type ScenePreview } from "./dense-preview";
 import { aiConnection } from "./ai-provider.server";
 import { modalConfigured, runModal } from "./modal-reconstruction.server";
 import { selectAiRoomPhotos, validateAiRoomLayout } from "./ai-room-layout";
@@ -150,23 +150,25 @@ async function settle(
         });
       },
     };
-    const output: {
-      scene: ReconstructedScene;
-      components: number;
-      ply?: Uint8Array;
-      pointCount?: number;
-    } =
+    const output: ScenePreview & { components: number; ply?: Uint8Array } =
       job.mode === "ai-layout"
         ? await runAiRoomLayout(options)
         : job.mode === "modal"
           ? await runModal(options)
           : await runColmap(options);
-    const { scene, components } = output;
+    const { scene, components, packed: prepared } = output;
     options.signal.throwIfAborted();
     // Pack large dense previews once, before taking the SQLite write lock.
     // Small clouds, edits and values that cannot round-trip stay in JSON.
     const packed =
-      scene.kind === "dense" && scene.positions.length >= 3 * 1024 ? packPoints(scene) : undefined;
+      prepared === undefined &&
+      scene.kind === "dense" &&
+      scene.positions.length >= 3 * minPackedPoints
+        ? packPoints(scene)
+        : prepared;
+    const pointCount = prepared
+      ? output.pointCount
+      : (output.pointCount ?? scene.positions.length / 3);
     const data = packed
       ? await compress(packed, { level: 2, chunkSize: 64 * 1024 })
       : JSON.stringify(scene);
@@ -191,7 +193,7 @@ async function settle(
         key: resultKey,
         photoIds: job.photoIds,
         registeredIds: scene.cameras.map((c) => c.assetId),
-        pointCount: output.pointCount ?? scene.positions.length / 3,
+        pointCount,
         components,
         kind: scene.kind,
         sourcePhotoIds: scene.sourcePhotoIds,

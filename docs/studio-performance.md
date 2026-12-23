@@ -248,6 +248,27 @@ the 3D view to submitting the first draw went from 2,084 ms to 1,549 ms across
 five JSON and seven packed-preview loads. The server yields between 64 KiB
 chunks so response scanning can run alongside other requests.
 
+### Preparing a preview from a PLY
+
+The server samples the original binary export directly into the preview.
+This avoids growing two 600,000-element JavaScript arrays. A coordinate
+outside the packed range requires a second pass over the PLY to produce
+complete JSON. The downloadable PLY stays unchanged.
+
+Compared with `4ccbc47`, a local 240,000-vertex PyCOLMAP export sampled to
+200,000 points took 5.88 ms before and 3.43 ms after for validation,
+sampling and packing. Including the asynchronous level-2 gzip step, medians
+were 32.75 and 31.05 ms. These are medians of seven process medians per
+version, alternating on Node 26.14.0. Each process timed 21 conversions
+after five warm-ups and seven compressed conversions after two warm-ups.
+The gzip bytes matched exactly.
+
+A second run measured the change in `v8.getHeapStatistics().total_allocated_bytes`
+across each synchronous conversion. Cumulative V8 heap allocation fell from
+40.3 to 0.31 MiB. The 3 MB output byte buffer is separate in both versions.
+These figures exclude the worker, network and database, and do not measure
+peak process memory.
+
 ### Wide-angle reconstruction
 
 When the regular matcher cannot align a small set of equally sized photos,
