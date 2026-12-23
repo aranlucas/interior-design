@@ -1025,6 +1025,9 @@ img {
 
 /* Photo and design strip */
 .strips {
+  --thumb-width: 80px;
+  --thumb-gap: 8px;
+  --thumb-step: calc(var(--thumb-width) + var(--thumb-gap));
   display: flex;
   gap: 20px;
   overflow-x: auto;
@@ -1056,13 +1059,17 @@ img {
 }
 .strip-items {
   display: flex;
-  gap: 8px;
+  gap: var(--thumb-gap);
+}
+.design-track {
+  flex: none;
+  overflow-anchor: none;
 }
 .thumb-wrap {
   position: relative;
 }
 .thumb {
-  width: 80px;
+  width: var(--thumb-width);
   height: 60px;
   border-radius: 2px;
   overflow: hidden;
@@ -2145,8 +2152,10 @@ img {
     font-size: 0;
     gap: 0;
   }
+  .strips {
+    --thumb-width: 68px;
+  }
   .thumb {
-    width: 68px;
     height: 51px;
   }
 }

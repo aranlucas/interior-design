@@ -112,3 +112,30 @@ no longer retains the owner's full workspace between requests.
    after-write reads, time just the picker and room lookup immediately
    after each of 30 distinct edits following three warmups. Check the saved
    content, ordered histories, database integrity and foreign keys.
+
+## Long design histories
+
+The design strip now reserves the full scroll width and mounts the visible tiles,
+a buffer on each side and any focused tile with its keyboard neighbours. The
+thumbnail dimensions and the gap come from the same CSS at each screen size.
+The saved filter keeps the original design numbers.
+
+Compared with `5c9a885`, a direct link to a room with 1,500 designs produced the
+following local medians. We used the same browser settings and readiness signal as
+the startup profile above. Each of five fresh contexts opened a 64-room fixture with
+one photo per room, distinct media and preview keys, one saved design in ten and
+a completed job. Tiny PNGs isolated rendering and metadata costs.
+
+| Room open                   | Full strip | Windowed strip |
+| --------------------------- | ---------: | -------------: |
+| Mounted design thumbnails   |      1,500 |             24 |
+| Elements on the page        |     12,804 |            556 |
+| Document before compression |   2.716 MB |       1.394 MB |
+| Document transferred        |   185.9 KB |       123.4 KB |
+| Studio ready                |     562 ms |         488 ms |
+
+The same measurement with 400 designs went from 499 to 444 ms. With 64 designs
+it was 441 and 438 ms, a difference too small to draw a conclusion. The room
+still carries the design metadata for selection and filtering. The browser test
+in `tests/design-history.e2e.ts` covers jumping to the far end, tabbing from
+a focused design and selecting an older saved design.
