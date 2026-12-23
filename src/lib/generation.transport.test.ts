@@ -1,3 +1,4 @@
+import { aiConfig } from "./ai-config.server";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,12 +18,12 @@ it.each([
   ["https://api.openai.com/v1/images/edits", "test-key", "gpt-image-2.6-sunburst"],
   ["https://router.example/v1/images/edits", "gateway-key", "@openai/gpt-image-2.6-sunburst"],
 ])("sends Max quality and 4K PNG through %s", async (endpoint, keyValue, model) => {
-  if (keyValue === "gateway-key") {
-    vi.stubEnv("ZEROROUTER_BASE_URL", "https://router.example/v1");
-    vi.stubEnv("ZEROROUTER_API_KEY", keyValue);
-  }
+  vi.mocked(aiConfig).mockReturnValue(
+    keyValue === "gateway-key"
+      ? { baseURL: "https://router.example/v1/", apiKey: keyValue }
+      : { openaiApiKey: keyValue },
+  );
   vi.stubEnv("DATA_DIR", directory);
-  vi.stubEnv("OPENAI_API_KEY", "test-key");
   const owner = "image-transport";
   const roomId = crypto.randomUUID();
   const baseId = crypto.randomUUID();

@@ -1,3 +1,4 @@
+import { aiConfig } from "./ai-config.server";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,7 +19,7 @@ const billedImage = { image: { base64: png.toString("base64") }, usage: { output
 const directory = mkdtempSync(join(tmpdir(), "roomform-budget-"));
 beforeAll(() => {
   vi.stubEnv("DATA_DIR", directory);
-  vi.stubEnv("OPENAI_API_KEY", "test-key");
+  vi.mocked(aiConfig).mockReturnValue({ openaiApiKey: "test-key" });
 });
 afterEach(() => {
   vi.mocked(generateImage).mockReset();

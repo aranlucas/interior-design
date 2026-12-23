@@ -1,3 +1,4 @@
+import { aiConfig } from "./ai-config.server";
 import { afterEach, expect, it, vi } from "vitest";
 vi.mock("ai", async (importOriginal) => ({
   ...(await importOriginal<typeof import("ai")>()),
@@ -11,7 +12,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 it("reviews all supplied room views in two private structured vision requests and records AI provenance", async () => {
-  vi.stubEnv("OPENAI_API_KEY", "test-key");
+  vi.mocked(aiConfig).mockReturnValue({ openaiApiKey: "test-key" });
   vi.mocked(generateText).mockResolvedValue({ output: exampleAiRoomLayout() } as Awaited<
     ReturnType<typeof generateText>
   >);
@@ -50,7 +51,7 @@ it("reviews all supplied room views in two private structured vision requests an
   expect(result.scene).toMatchObject({
     kind: "ai-layout",
     sourcePhotoIds: photos.map((p) => p.id),
-    model: "gpt-6.1-sol",
+    model: "gpt-6.3-astra",
     cameras: [],
     positions: [],
   });
@@ -59,7 +60,7 @@ it("reviews all supplied room views in two private structured vision requests an
 
 // An overhanging rotated fixture must be repaired, not stored as successful geometry.
 it("passes geometric feedback to the photo review and stores only the corrected layout", async () => {
-  vi.stubEnv("OPENAI_API_KEY", "test-key");
+  vi.mocked(aiConfig).mockReturnValue({ openaiApiKey: "test-key" });
   const draft = exampleAiRoomLayout();
   draft.fixtures[0].x = 0;
   const corrected = exampleAiRoomLayout();
@@ -81,7 +82,7 @@ it("passes geometric feedback to the photo review and stores only the corrected 
 });
 
 it("rejects invalid reviewed geometry instead of silently saving the draft", async () => {
-  vi.stubEnv("OPENAI_API_KEY", "test-key");
+  vi.mocked(aiConfig).mockReturnValue({ openaiApiKey: "test-key" });
   const invalid = exampleAiRoomLayout();
   invalid.fixtures[0].height = 5;
   vi.mocked(generateText)
@@ -116,7 +117,7 @@ it("covers the whole photo sequence within the eight-view budget and retains evi
 });
 
 it("uses the lens captured at upload, because compressed photos no longer carry EXIF", async () => {
-  vi.stubEnv("OPENAI_API_KEY", "test-key");
+  vi.mocked(aiConfig).mockReturnValue({ openaiApiKey: "test-key" });
   vi.mocked(generateText).mockResolvedValue({ output: exampleAiRoomLayout() } as never);
   await runAiRoomLayout({
     photos: [

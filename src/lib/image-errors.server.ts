@@ -23,7 +23,7 @@ export function generationError(error: unknown) {
   if (code === "credit_balance_exhausted" || code === "insufficient_quota")
     return "Your OpenAI organization has no API credits available. Check its billing balance and use a key from the organization with credits, then try again.";
   if (status === 401)
-    return "OpenAI rejected the server’s API key. Update OPENAI_API_KEY, then try again.";
+    return "OpenAI rejected the server’s API key. Update the key in Roomform ai.json, then try again.";
   if (status === 403)
     return "Your OpenAI organization cannot access this image model. Check model access and organization verification in the developer console, then try again.";
   if (status === 429)

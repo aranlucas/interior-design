@@ -1,3 +1,4 @@
+import { aiConfig } from "./ai-config.server";
 import { beforeAll, afterAll, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +16,7 @@ function generatedImage(bytes: number[]) {
 const directory = mkdtempSync(join(tmpdir(), "roomform-jobs-"));
 beforeAll(() => {
   process.env.DATA_DIR = directory;
-  process.env.OPENAI_API_KEY = "test";
+  vi.mocked(aiConfig).mockReturnValue({ openaiApiKey: "test" });
 });
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 it("persists a paid result after POST returns, scopes status, and releases the lease", async () => {

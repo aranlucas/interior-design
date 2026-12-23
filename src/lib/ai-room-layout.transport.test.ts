@@ -1,3 +1,4 @@
+import { aiConfig } from "./ai-config.server";
 import { afterEach, expect, it, vi } from "vitest";
 import { runAiRoomLayout } from "./ai-room-layout.server";
 import { exampleAiRoomLayout } from "./ai-room-layout.fixture";
@@ -8,15 +9,14 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 it.each([
-  ["https://api.openai.com/v1/responses", "transport-test-key", "gpt-6.1-sol"],
-  ["https://router.example/v1/responses", "gateway-key", "@openai/gpt-6.2-sol"],
+  ["https://api.openai.com/v1/responses", "transport-test-key", "gpt-6.3-astra"],
+  ["https://router.example/v1/responses", "gateway-key", "@openai/gpt-6.3-astra"],
 ])("sends strict private draft and review requests to %s", async (endpoint, key, model) => {
-  if (key === "gateway-key") {
-    vi.stubEnv("ZEROROUTER_BASE_URL", "https://router.example/v1/");
-    vi.stubEnv("ZEROROUTER_API_KEY", key);
-    vi.stubEnv("OPENAI_ROOM_LAYOUT_MODEL", "gpt-6.2-sol");
-  }
-  vi.stubEnv("OPENAI_API_KEY", "transport-test-key");
+  vi.mocked(aiConfig).mockReturnValue(
+    key === "gateway-key"
+      ? { baseURL: "https://router.example/v1/", apiKey: key }
+      : { openaiApiKey: key },
+  );
   let requests = 0;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     requests++;
@@ -36,7 +36,7 @@ it.each([
       id: "resp_test",
       object: "response",
       created_at: 1,
-      model: "gpt-6.1-sol",
+      model: "gpt-6.3-astra",
       status: "completed",
       output: [
         {
