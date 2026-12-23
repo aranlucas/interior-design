@@ -6,7 +6,7 @@ import { densePreview, runModal } from "./modal-reconstruction.server";
 const { cancel, get, spawn } = vi.hoisted(() => {
   const cancel = vi.fn(async () => {});
   const get = vi.fn(() => new Promise<never>(() => {}));
-  const spawn = vi.fn(async () => ({ cancel, get }));
+  const spawn = vi.fn(async () => ({ cancel, get, functionCallId: "fc-test" }));
   return { cancel, get, spawn };
 });
 vi.mock("modal", async (importOriginal) => ({
@@ -101,6 +101,7 @@ it("rejects truncated downloads and cameras outside the source batch", () => {
 });
 function build(signal = new AbortController().signal) {
   return runModal({
+    requestId: "build-1",
     photos: ids.map((id) => ({ id, name: id, key: id + ".jpeg", kind: "room" })),
     signal,
     loadPhoto: async () => new Uint8Array([1]),
@@ -130,6 +131,60 @@ it.each([
 ])("gives capture advice for the worker failure %s", async (message, advice) => {
   get.mockRejectedValueOnce(new RemoteError(`Remote error: ValueError('${message}')`));
   await expect(build()).rejects.toThrow(advice);
+});
+
+it.each([
+  {
+    failure: "the photos do not align",
+    error: new RemoteError("Remote error: ValueError('Could not align the photos. Try again.')"),
+    logged: { cause: "alignment", type: "ValueError" },
+  },
+  {
+    failure: "the worker crashes",
+    error: new RemoteError(
+      "Remote error: RuntimeError('https://photos.test/a.jpeg token=secret owner@example.test')",
+    ),
+    logged: { cause: "worker", type: "RuntimeError" },
+  },
+  {
+    failure: "the worker reports an unfamiliar format",
+    error: new RemoteError("token=secret RuntimeError('x')"),
+    logged: { cause: "worker", type: "RemoteError" },
+  },
+])("logs a traceable cause without private details when $failure", async ({ error, logged }) => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    get.mockRejectedValueOnce(error);
+    await expect(build()).rejects.toThrow();
+    expect(log).toHaveBeenCalledTimes(1);
+    const [message, details] = log.mock.calls[0];
+    expect(message).toBe("Modal reconstruction failed");
+    // Exact fields, so a raw message, photo or identity cannot slip into the log.
+    expect(JSON.parse(details)).toEqual({
+      requestId: "build-1",
+      callId: "fc-test",
+      stage: "worker",
+      ...logged,
+    });
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it("shows that a failure to submit never reached the worker, without blaming the photos", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    spawn.mockRejectedValueOnce(new Error("private details"));
+    await expect(build()).rejects.toThrow(/^Modal could not finish the build/);
+    expect(JSON.parse(log.mock.calls[0][1])).toEqual({
+      requestId: "build-1",
+      stage: "submit",
+      cause: "unknown",
+      type: "Error",
+    });
+  } finally {
+    log.mockRestore();
+  }
 });
 
 it("keeps unknown worker details out of the user-facing error", async () => {

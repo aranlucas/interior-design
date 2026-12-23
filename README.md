@@ -54,7 +54,7 @@ uvx --python 3.11 modal@1.7.1 deploy scripts/gpu/dense.py
 npm run dev:local
 ```
 
-Local development can use the signed-in CLI profile. Renew an expired profile with the first command. For hosting, set the server secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` for the workspace containing `roomform-dense`. Hosting needs no Python installation or GPU. To redeploy automatically after worker changes on main, configure the same two secret names in GitHub Actions with a deployment credential. The Deploy Modal reconstruction workflow can also be run manually on main. With no secrets it logs a notice and skips deployment. Without credentials the Modal build button is disabled.
+Local development can use the signed-in CLI profile. Renew an expired profile with the first command. For hosting, set the server secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` for the workspace containing `roomform-dense`. Hosting needs no Python installation or GPU. To redeploy automatically after worker changes on main, configure the same two secret names in GitHub Actions with a deployment credential. The Deploy Modal reconstruction workflow can also be run manually on main. With no secrets it logs a notice and skips deployment. Without credentials the Modal build button is disabled. A failed build logs one `Modal reconstruction failed` line with the build ID (`requestId`), the Modal call ID (`callId`), the stage, the cause and the error type. Open the call in Modal for the full error.
 
 ### Standalone GPU jobs on Modal
 
