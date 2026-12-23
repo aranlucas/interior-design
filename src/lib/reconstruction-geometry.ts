@@ -1,21 +1,25 @@
 import * as THREE from "three";
 import quickselect from "quickselect";
-import type { ReconstructedScene } from "./reconstruction";
+import { pointScale, type ViewerScene } from "./dense-preview";
 
 /** Normalize the central 96% of each axis, using the same transform for points and cameras. */
-export function reconstructionGeometry(data: ReconstructedScene) {
-  const values = new Array<number>(data.positions.length / 3);
+export function reconstructionGeometry(data: ViewerScene) {
+  const packed = "scaledPositions" in data;
+  const coordinates = packed ? data.scaledPositions : data.positions;
+  const units = packed ? pointScale : 1;
+  const length = coordinates.length;
+  const values = Array<number>(length / 3);
   const lower = Math.floor(values.length * 0.02);
   const upper = Math.floor(values.length * 0.98);
   const center = new THREE.Vector3();
   let extent = 0.01;
   for (let axis = 0; axis < 3; axis++) {
-    for (let i = 0; i < values.length; i++) values[i] = data.positions[3 * i + axis];
+    for (let i = 0; i < values.length; i++) values[i] = coordinates[3 * i + axis];
     // Only the two percentiles matter. Select the upper one in the remaining partition.
     quickselect(values, lower);
     quickselect(values, upper, lower + 1);
-    const low = values[lower] ?? 0;
-    const high = values[upper] ?? 1;
+    const low = (values[lower] ?? 0) / units;
+    const high = (values[upper] ?? units) / units;
     center.setComponent(axis, (low + high) / 2);
     extent = Math.max(extent, high - low);
   }
@@ -33,8 +37,8 @@ export function reconstructionGeometry(data: ReconstructedScene) {
     point.sub(center).applyQuaternion(upright).multiplyScalar(scale);
 
   // Compact directly into the GPU buffers. Discard outliers and their colors together.
-  const positions = new Float32Array(data.positions.length);
-  const colors = new Float32Array(data.positions.length);
+  const positions = new Float32Array(length);
+  const colors = new Float32Array(length);
   const point = new THREE.Vector3();
   // PLY and COLMAP use 8-bit sRGB. Convert each level once instead of doing
   // three gamma conversions per point. Preserve fractional legacy samples.
@@ -42,8 +46,10 @@ export function reconstructionGeometry(data: ReconstructedScene) {
   const channel = (v: number) => color.setScalar(v / 255).convertSRGBToLinear().r;
   const linear = Float32Array.from({ length: 256 }, (_, i) => channel(i));
   let offset = 0;
-  for (let i = 0; i < data.positions.length; i += 3) {
-    transform(point.fromArray(data.positions, i));
+  for (let i = 0; i < length; i += 3) {
+    transform(
+      point.set(coordinates[i] / units, coordinates[i + 1] / units, coordinates[i + 2] / units),
+    );
     if (point.lengthSq() > 60 * 60) continue;
     point.toArray(positions, offset);
     for (let j = 0; j < 3; j++) {

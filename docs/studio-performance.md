@@ -188,6 +188,28 @@ Cameras outside the chosen set are evicted. In an eight-camera stress test,
 live photo textures stayed at three and navigating away released every photo
 texture and all 41 buffers allocated during the session.
 
+### Caching several 3D rooms
+
+The viewer keeps signed 32-bit coordinates at the original five-decimal
+precision and byte colours in the query cache. It selects percentile bounds
+on the integers and converts to scene units for centring, camera alignment
+and drawing. Each 200,000-point preview keeps 3 MB of sample data. Legacy
+JSON scenes and the JSON API still use ordinary arrays.
+
+On Chromium 159 with Metal, 3× CPU slowdown and loopback networking, open
+six different 200,000-point scenes using the room picker. Return to Photo
+between rooms and revisit the first room. Across seven alternating runs per
+version the median combined JS heap and backing storage after the sixth
+draw went from 56.8 MiB on `7668762` to 32.8 MiB. This uses
+`Runtime.getHeapUsage` after forced garbage collection and excludes GPU
+allocations. No revisit downloaded another scene.
+
+Across all 42 initial opens per version, median click-to-draw time fell from
+114 to 94 ms. The first room in each run took 116 and 115 ms respectively,
+and a cached revisit took 49 ms in both builds. Timings end at draw submission
+and include network time. The browser temporarily holds the decompressed
+response alongside the decoded arrays when first opening a scene.
+
 ### Overlapping photo decoding and surface projection
 
 The reconstructed viewer sends point positions to one worker on the first

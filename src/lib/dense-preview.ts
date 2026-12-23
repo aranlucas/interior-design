@@ -58,7 +58,10 @@ export function packPoints(scene: ReconstructedScene) {
   });
 }
 
-export function unpackPoints(data: Uint8Array): ReconstructedScene {
+type PackedScene = SceneMetadata & { scaledPositions: Int32Array; colors: Uint8Array };
+export type ViewerScene = ReconstructedScene | PackedScene;
+
+function readPlanes(data: Uint8Array) {
   const end = data.indexOf(10);
   if (end < 0) throw new Error("Missing point cloud header.");
   const { count, metadata } = JSON.parse(new TextDecoder().decode(data.subarray(0, end)));
@@ -75,11 +78,29 @@ export function unpackPoints(data: Uint8Array): ReconstructedScene {
   ) {
     throw new Error("Invalid point cloud data.");
   }
+  return { metadata, bytes, n };
+}
+
+function packedCoordinate(bytes: Uint8Array, n: number, i: number) {
+  return bytes[i] | (bytes[i + n] << 8) | (bytes[i + 2 * n] << 16) | (bytes[i + 3 * n] << 24);
+}
+
+// Keep the packed precision in the query cache. Copy only the final RGB bytes
+// so they don't keep the four coordinate planes alive after decoding.
+export function decodeViewerPoints(data: Uint8Array): PackedScene {
+  const { metadata, bytes, n } = readPlanes(data);
+  const scaledPositions = new Int32Array(n);
+  for (let i = 0; i < n; i++) scaledPositions[i] = packedCoordinate(bytes, n, i);
+  return { ...metadata, scaledPositions, colors: Uint8Array.from(bytes.subarray(4 * n)) };
+}
+
+// The JSON API still needs normal arrays.
+export function unpackPoints(data: Uint8Array): ReconstructedScene {
+  const { metadata, bytes, n } = readPlanes(data);
   const positions = Array<number>(n),
     colors = Array<number>(n);
   for (let i = 0; i < n; i++) {
-    const x = bytes[i] | (bytes[i + n] << 8) | (bytes[i + 2 * n] << 16) | (bytes[i + 3 * n] << 24);
-    positions[i] = x / pointScale;
+    positions[i] = packedCoordinate(bytes, n, i) / pointScale;
     colors[i] = bytes[i + 4 * n];
   }
   return { ...metadata, positions, colors };
