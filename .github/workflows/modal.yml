@@ -1,5 +1,7 @@
 name: Deploy Modal reconstruction
 on:
+  pull_request:
+    paths: [scripts/gpu/dense.py, scripts/gpu/test_dense.py, .github/workflows/modal.yml]
   workflow_dispatch:
   push:
     branches: [main]
@@ -8,10 +10,25 @@ on:
 permissions:
   contents: read
 
-concurrency: roomform-modal-deployment
+concurrency:
+  group: roomform-modal-${{ github.event.pull_request.number || 'deployment' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  geometry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check stereo depth on the CPU
+        run: |
+          python3 -m venv "$RUNNER_TEMP/stereo"
+          "$RUNNER_TEMP/stereo/bin/pip" install modal==1.7.1 pycolmap==4.2.1 opencv-python-headless==5.1.0.95 pillow==11.3.0
+          "$RUNNER_TEMP/stereo/bin/python" scripts/gpu/test_dense.py
   deploy:
+    needs: geometry
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
