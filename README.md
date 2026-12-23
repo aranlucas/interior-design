@@ -26,7 +26,7 @@ Node 24.8+. Install with `npm ci`, then run `npm run dev:local` for a local stud
 
 For the regular secrets-backed setup, save the bootstrap token in macOS Keychain or supply `BITWARDEN_ACCESS_TOKEN` in the environment, set `APP_URL` to the browser origin registered with the Auth client and `ALLOWED_USER_SUBS` to your shared Auth user ID, then run `npm run dev`. Validate with `npm run check`, `npm test`, `npm run lint`, and `npm run fmt:check`. Use `npm run fmt` to format and `npm run build` to build.
 
-Photo reconstruction requires **COLMAP 4.x** on the server. On macOS, install it with `brew install colmap`; optionally set `COLMAP_BIN` to an executable path. The existing Railway configuration does not install COLMAP, so provision it in the production container before enabling automatic reconstruction. The app runs sparse reconstruction on the CPU without CUDA; it does not provision dense reconstruction.
+Photo reconstruction requires **COLMAP 4.x** on the server. On macOS, install it with `brew install colmap`; optionally set `COLMAP_BIN` to an executable path. The existing Railway configuration does not install COLMAP, so provision it in the production container before enabling automatic reconstruction. Local photo matching runs on the CPU. The optional Modal GPU method runs independently of the local COLMAP installation.
 
 Normal tests mock reconstruction jobs. To exercise the real engine with overlapping `.jpeg`, `.png`, or `.webp` photos:
 
@@ -36,7 +36,23 @@ ROOMFORM_COLMAP_TEST_IMAGES=/absolute/path/to/photos npx vitest run src/lib/colm
 
 If Homebrew COLMAP aborts during matching with a FAISS `inverted_list_context` error, set `COLMAP_BIN="$PWD/scripts/colmap-brute-force.sh"` for the test or local server. The wrapper selects COLMAP’s slower, more memory-intensive CPU brute-force matcher. It requires `colmap` on your PATH.
 
-### Optional GPU jobs on Modal
+### Dense reconstruction in Roomform
+
+Choose **3D room → Modal GPU → Build on Modal** with 3–12 overlapping photos of the same room (32 MB combined). Move between shots and keep the furniture stationary. This sends the room images, including any embedded metadata, to the server operator’s Modal workspace. Product references, room notes and filenames stay on the server. GPU usage consumes Modal credits and may incur charges independently of the OpenAI image cap. Cancellation requests termination of the remote call. A server restart can leave a call running until its timeout.
+
+The preview shows up to 200,000 sampled points and recovered camera angles. **Fill gaps** projects the cloud into up to three camera views, interpolates nearby depths and adds photo-textured triangles. Select another photo to change the primary view. This local estimate can show seams and cannot recover fully hidden geometry. **Show original points** turns it off. **Download PLY** saves the full colored point cloud. The result has no physical scale and may have gaps on blank walls and reflective surfaces. A successful rebuild replaces the prior preview and download.
+
+Deploy the private worker once per workspace and again when its code changes. It scales to zero when idle. Use the same Modal environment for deployment and the server.
+
+```bash
+uvx --python 3.11 modal@1.7.1 token new
+uvx --python 3.11 modal@1.7.1 deploy scripts/gpu/dense.py
+npm run dev:local
+```
+
+Local development can use the signed-in CLI profile. Renew an expired profile with the first command. For hosting, set the server secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` for the workspace containing `roomform-dense`. Hosting needs no Python installation or GPU. To redeploy automatically after worker changes on main, configure the same two secret names in GitHub Actions with a deployment credential. The Deploy Modal reconstruction workflow can also be run manually on main. With no secrets it logs a notice and skips deployment. Without credentials the Modal build button is disabled.
+
+### Standalone GPU jobs on Modal
 
 Run these from the project root with uv and an authenticated Modal profile. If needed, sign in with `uvx --python 3.11 modal@1.7.1 token new`. Each command starts one temporary job with a single GPU (L4, A10G or L40S), an eight-minute function timeout and no configured retries. Jobs consume workspace credits and can incur charges once credits run out. Neither the app nor CI runs these commands automatically.
 
@@ -50,11 +66,11 @@ uvx --python 3.11 modal@1.7.1 run scripts/gpu/dense.py
 
 The renderer requires an empty output folder. Use `--folder` to choose a different one for subsequent runs. By default it writes `.data/sample-room/view-1.jpeg` through `view-6.jpeg`. Upload these to a Roomform room or set `ROOMFORM_COLMAP_TEST_IMAGES="$PWD/.data/sample-room"` for the integration test above. The dense job uploads the images in that directory to Modal. To process other photos, pass `--folder /path/to/photos --output .data/another-room.ply` after `dense.py`. Use a dedicated directory with 3–12 overlapping JPEG, PNG or WebP files totaling at most 32 MiB. All matching files, including embedded metadata, are sent. Existing output files are preserved.
 
-Open the colored PLY point cloud in a viewer such as MeshLab. It has no physical scale and can have gaps on smooth or occluded surfaces. The web app continues to use its local sparse reconstruction workflow.
+Open the colored PLY point cloud in a viewer such as MeshLab. It has no physical scale and can have gaps on smooth or occluded surfaces. Standalone jobs do not import their results into Roomform.
 
 ## Railway
 
-Railway sets `ROOMFORM_LOCAL=true` only for the production build so Vite can bundle without resolving runtime credentials. Never set it as a service variable. At startup, `npm start` validates the runtime configuration through Varlock. Before deploying, supply `BITWARDEN_ACCESS_TOKEN`, `AUTH_CLIENT_ID`, `ALLOWED_USER_SUBS`, and `APP_URL` (see [Authentication](#authentication)).
+CI boots the bundled server with temporary local configuration and production mode, checks the health endpoint, and confirms anonymous reconstruction requests return 401. Railway sets `ROOMFORM_LOCAL=true` only for the production build so Vite can bundle without resolving runtime credentials. Never set it as a service variable. At startup, `npm start` validates the runtime configuration through Varlock. Before deploying, supply `BITWARDEN_ACCESS_TOKEN`, `AUTH_CLIENT_ID`, `ALLOWED_USER_SUBS`, and `APP_URL` (see [Authentication](#authentication)).
 
 Mount a persistent volume at `/data`, set `DATA_DIR=/data`, and use one replica. `railway.json` configures build/start and health checks. The app uses SQLite WAL and short synchronous transactions for room changes; image generation happens outside those transactions. Back up the persistent volume before migrating or removing it. Images live as SQLite blobs. Memory-heavy generation, brush edits, and reconstruction share one server-wide processing slot. Image inputs have a 32 MB aggregate budget checked from SQLite blob lengths before loading. Variations use serial single-image provider calls and are saved one at a time. See the [memory investigation](docs/image-memory-investigation.md) for evidence and remaining limits; the former production service had a 1 GB ceiling, and 500 MB is not a supported capacity claim.
 

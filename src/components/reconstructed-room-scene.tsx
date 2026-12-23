@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import type { Asset } from "../lib/types";
+import { roomSurface } from "../lib/room-surface";
+import { assetUrl, type Asset } from "../lib/types";
 import type { ReconstructedScene } from "../lib/reconstruction";
 
 type View = {
@@ -12,6 +13,7 @@ type View = {
   render: () => void;
   fit: () => void;
   photo: (index: number) => void;
+  fill: (enabled: boolean) => void;
 };
 
 function reconstructionTransform(data: ReconstructedScene) {
@@ -48,6 +50,11 @@ export function ReconstructedRoomScene({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<View | null>(null);
+  const [filled, setFilled] = useState(false);
+  const [fillError, setFillError] = useState(false);
+  const sourceKeys = JSON.stringify(
+    data.cameras.map((c) => photos.find((p) => p.id === c.assetId)?.key),
+  );
   const [error, setError] = useState("");
   useEffect(() => {
     const element = host.current!;
@@ -91,7 +98,7 @@ export function ReconstructedRoomScene({
     geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
     const material = new THREE.PointsMaterial({
       vertexColors: true,
-      size: 2.5,
+      size: data.kind === "dense" ? 3.5 * renderer.getPixelRatio() : 2.5,
       sizeAttenuation: false,
     });
     scene.add(new THREE.Points(geometry, material));
@@ -118,7 +125,7 @@ export function ReconstructedRoomScene({
     }
     const cameraGeometry = new THREE.BufferGeometry().setFromPoints(cameraPoints);
     const cameraMaterial = new THREE.LineBasicMaterial({ color: "#c23a2b" });
-    scene.add(new THREE.LineSegments(cameraGeometry, cameraMaterial));
+    if (data.kind !== "dense") scene.add(new THREE.LineSegments(cameraGeometry, cameraMaterial));
     geometry.computeBoundingSphere();
     const sphere = geometry.boundingSphere ?? new THREE.Sphere(new THREE.Vector3(), 5);
     function fit(aspect = camera.aspect) {
@@ -137,9 +144,78 @@ export function ReconstructedRoomScene({
       controls.update();
       render();
     }
+    const keys: (string | null)[] = JSON.parse(sourceKeys);
+    let selected = 0,
+      enabled = false;
+    const surfaces = new Set<THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>>();
+    function clearSurface() {
+      for (const surface of surfaces) {
+        scene.remove(surface);
+        surface.geometry.dispose();
+        surface.material.map?.dispose();
+        surface.material.dispose();
+      }
+      surfaces.clear();
+    }
+    function fill(active: boolean) {
+      enabled = active;
+      clearSurface();
+      setFillError(false);
+      render();
+      if (!active) return;
+      if (!keys[selected]) {
+        setFillError(true);
+        return;
+      }
+      // Limit texture memory to the selected camera and the two most separated
+      // supporting views. Render the primary surface first to break depth ties.
+      const views = [selected];
+      const candidates = recovered.map((_, i) => i).filter((i) => i !== selected && keys[i]);
+      while (views.length < 3 && candidates.length) {
+        const separation = (i: number) =>
+          Math.min(
+            ...views.map((j) => recovered[i].position.distanceToSquared(recovered[j].position)),
+          );
+        candidates.sort((a, b) => separation(b) - separation(a));
+        views.push(candidates.shift()!);
+      }
+      for (const index of views) {
+        const { position, rotation, pose } = recovered[index];
+        const texture = new THREE.TextureLoader().load(
+          assetUrl(keys[index]!),
+          () => {
+            if (!surfaces.has(surface)) return;
+            scene.add(surface);
+            render();
+          },
+          undefined,
+          () => {
+            if (surfaces.has(surface) && index === selected) setFillError(true);
+          },
+        );
+        texture.colorSpace = THREE.SRGBColorSpace;
+        const surface = new THREE.Mesh(
+          roomSurface(
+            geometry.getAttribute("position") as THREE.BufferAttribute,
+            position,
+            rotation,
+            pose,
+            // Avoid projecting distant textures across occlusions in supporting views.
+            index === selected ? 16 : 3,
+          ),
+          new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide }),
+        );
+        surface.renderOrder = index === selected ? 1 : 2;
+        surfaces.add(surface);
+      }
+    }
     function photo(index: number) {
       const recoveredCamera = recovered[index];
       if (!recoveredCamera) return;
+      if (selected !== index) {
+        selected = index;
+        if (enabled) fill(true);
+      }
       const { position, rotation, pose } = recoveredCamera;
       camera.position.copy(position);
       camera.up.copy(new THREE.Vector3(0, -1, 0).applyQuaternion(rotation));
@@ -161,6 +237,7 @@ export function ReconstructedRoomScene({
       renderer.setSize(width, height);
       camera.up.set(0, 1, 0);
       fit(width / height);
+      if (data.kind === "dense") photo(selected);
     };
     const lost = (event: Event) => {
       event.preventDefault();
@@ -169,13 +246,14 @@ export function ReconstructedRoomScene({
     renderer.domElement.addEventListener("webglcontextlost", lost);
     const observer = new ResizeObserver(resize);
     observer.observe(element);
-    view.current = { camera, controls, render, fit, photo };
+    view.current = { camera, controls, render, fit, photo, fill };
     resize();
     return () => {
       view.current = null;
       observer.disconnect();
       controls.removeEventListener("change", render);
       controls.dispose();
+      clearSurface();
       geometry.dispose();
       material.dispose();
       cameraGeometry.dispose();
@@ -185,7 +263,10 @@ export function ReconstructedRoomScene({
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [data]);
+  }, [data, sourceKeys]);
+  useEffect(() => {
+    if (data.kind === "dense") view.current?.fill(filled);
+  }, [filled, data, sourceKeys]);
   const { zoom, keyboard } = cameraInput(() => view.current);
 
   return (
@@ -224,12 +305,18 @@ export function ReconstructedRoomScene({
               </button>
             </div>
             <span className="room-orbit-hint">
-              Drag to orbit, scroll or pinch to zoom. Red outlines show cameras.
+              Drag to orbit, scroll or pinch to zoom.
+              {data.kind !== "dense" && " Red outlines show cameras."}
             </span>
           </>
         )}
       </div>
       <div className="recovered-angles" role="group" aria-label="Recovered photo angles">
+        {data.kind === "dense" && (
+          <button className="button" aria-pressed={filled} onClick={() => setFilled((v) => !v)}>
+            {filled ? "Show original points" : "Fill gaps"}
+          </button>
+        )}
         <span className="room-help">View from:</span>
         {data.cameras.map((pose, i) => (
           <button
@@ -241,6 +328,13 @@ export function ReconstructedRoomScene({
             Photo {i + 1}
           </button>
         ))}
+        {filled && data.kind === "dense" && (
+          <span className="room-help" role="status">
+            {fillError
+              ? "The selected source photo is unavailable."
+              : "Estimated surfaces use up to three photos. The PLY keeps the original points."}
+          </span>
+        )}
       </div>
     </>
   );

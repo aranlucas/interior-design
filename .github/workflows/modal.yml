@@ -1,0 +1,33 @@
+name: Deploy Modal reconstruction
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [scripts/gpu/dense.py, .github/workflows/modal.yml]
+
+permissions:
+  contents: read
+
+concurrency: roomform-modal-deployment
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Deploy the private GPU function when configured
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          if [[ -z "$MODAL_TOKEN_ID" || -z "$MODAL_TOKEN_SECRET" ]]; then
+            echo "::notice::Set both Modal secrets to enable worker deployments."
+            exit 0
+          fi
+          python3 -m venv "$RUNNER_TEMP/modal"
+          "$RUNNER_TEMP/modal/bin/pip" install modal==1.7.1
+          "$RUNNER_TEMP/modal/bin/modal" deploy scripts/gpu/dense.py

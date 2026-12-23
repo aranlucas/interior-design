@@ -1,3 +1,4 @@
+import { modalConfigured, runModal } from "./modal-reconstruction.server";
 import { selectAiRoomPhotos, validateAiRoomLayout } from "./ai-room-layout";
 import { z } from "zod";
 import type { ReconstructedScene } from "./reconstruction";
@@ -44,13 +45,18 @@ export async function startReconstruction(owner: string, value: unknown) {
   const input = reconstructionInput.parse(value);
   const room = await reconstructionRoom(owner, input.roomId);
   const photos = room.assets.filter((a) => a.kind === "room");
+  if (input.mode === "modal") {
+    if (photos.length < 3 || photos.length > 12)
+      throw new Error("Use 3–12 overlapping room photos for Modal.");
+    if (!modalConfigured()) throw new Response("Modal is not configured.", { status: 503 });
+  }
   if (photos.length < (input.mode === "ai-layout" ? 1 : 2))
     throw new Error(
       input.mode === "ai-layout"
         ? "Add a room photo before building an AI layout."
         : "Add at least two overlapping photos of the same room.",
     );
-  if (input.mode === "ai-layout" && input.matches)
+  if (input.mode !== "classical" && input.matches)
     throw new Error(
       "Guided photo matches apply to classical reconstruction. Choose Photo matching to use them.",
     );
@@ -144,12 +150,24 @@ async function settle(
         });
       },
     };
-    const { scene, components } =
-      job.mode === "ai-layout" ? await runAiRoomLayout(options) : await runColmap(options);
-    controller.signal.throwIfAborted();
+    const output: {
+      scene: ReconstructedScene;
+      components: number;
+      ply?: Uint8Array;
+      pointCount?: number;
+    } =
+      job.mode === "ai-layout"
+        ? await runAiRoomLayout(options)
+        : job.mode === "modal"
+          ? await runModal(options)
+          : await runColmap(options);
+    const { scene, components } = output;
+    options.signal.throwIfAborted();
     resultKey = `${ownerPrefix(owner)}${room.id}/reconstruction-${job.id}.json`;
+    if (output.ply) await save(resultKey + ".ply", output.ply, "application/octet-stream");
     await save(resultKey, JSON.stringify(scene), "application/json");
     await update((value, target) => {
+      options.signal.throwIfAborted();
       if (!job.photoIds.every((id) => target.assets.some((a) => a.id === id && a.kind === "room")))
         throw new Error(
           "Room photos changed during the build. Build again using the current photos.",
@@ -161,7 +179,7 @@ async function settle(
         key: resultKey!,
         photoIds: job.photoIds,
         registeredIds: scene.cameras.map((c) => c.assetId),
-        pointCount: scene.positions.length / 3,
+        pointCount: output.pointCount ?? scene.positions.length / 3,
         components,
         kind: scene.kind,
         sourcePhotoIds: scene.sourcePhotoIds,
@@ -169,9 +187,15 @@ async function settle(
         fixtureCount: scene.layout?.fixtures.length,
       };
     });
-    if (job.result && job.result.key !== resultKey) remove(job.result.key);
+    if (job.result && job.result.key !== resultKey) {
+      remove(job.result.key);
+      if (job.result.kind === "dense") remove(job.result.key + ".ply");
+    }
   } catch (error) {
-    if (resultKey) remove(resultKey);
+    if (resultKey) {
+      remove(resultKey);
+      remove(resultKey + ".ply");
+    }
     try {
       await update((value) => {
         value.status = controller.signal.aborted ? "cancelled" : "failed";

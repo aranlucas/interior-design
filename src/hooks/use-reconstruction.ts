@@ -13,9 +13,12 @@ export function useReconstruction(state: StudioState) {
     queryKey: key,
     enabled: typeof window !== "undefined",
     queryFn: async () => {
-      const result = await api<{ room: Room; available: boolean; aiAvailable: boolean }>(
-        `/api/reconstruct?roomId=${room.id}`,
-      );
+      const result = await api<{
+        room: Room;
+        available: boolean;
+        aiAvailable: boolean;
+        modalAvailable: boolean;
+      }>(`/api/reconstruct?roomId=${room.id}`);
       await state.update(result.room);
       return result;
     },
@@ -37,7 +40,7 @@ export function useReconstruction(state: StudioState) {
       mode,
     }: {
       matches?: PhotoMatches;
-      mode: "classical" | "ai-layout";
+      mode: "classical" | "ai-layout" | "modal";
     }) => {
       const response = await api<{ room: Room }>(
         "/api/reconstruct",

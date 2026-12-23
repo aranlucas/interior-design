@@ -22,15 +22,22 @@ image = (
     retries=0,
     max_containers=1,
 )
-def reconstruct(photos: list[tuple[str, bytes]]) -> bytes:
+def reconstruct(photos: list[tuple[str, bytes]]) -> dict:
     import pycolmap as colmap
 
+    if (
+        not 3 <= len(photos) <= 12
+        or sum(len(data) for _, data in photos) > 32 * 1024 * 1024
+    ):
+        raise ValueError("Invalid photo batch")
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         images, sparse, dense = root / "images", root / "sparse", root / "dense"
         images.mkdir()
         sparse.mkdir()
         for i, (suffix, data) in enumerate(photos):
+            if suffix not in {".jpeg", ".jpg", ".png", ".webp"}:
+                raise ValueError("Invalid image type")
             (images / f"{i}{suffix}").write_bytes(data)
         database = root / "features.db"
         colmap.extract_features(
@@ -75,7 +82,30 @@ def reconstruct(photos: list[tuple[str, bytes]]) -> bytes:
             raise ValueError("No consistent depth estimates across the photos.")
         print(f"Fused {cloud.num_points3D()} points")
         cloud.export_PLY(output)
-        return output.read_bytes()
+        cameras = []
+        for image in models[best].images.values():
+            if not image.has_pose:
+                continue
+            pose = image.cam_from_world().inverse()
+            camera = models[best].cameras[image.camera_id]
+            cameras.append(
+                {
+                    "index": int(Path(image.name).stem),
+                    "position": pose.translation.tolist(),
+                    "rotation": pose.rotation.quat.tolist(),
+                    "width": camera.width,
+                    "height": camera.height,
+                    "fx": camera.focal_length_x,
+                    "fy": camera.focal_length_y,
+                    "cx": camera.principal_point_x,
+                    "cy": camera.principal_point_y,
+                }
+            )
+        return {
+            "ply": output.read_bytes(),
+            "cameras": cameras,
+            "components": len(models),
+        }
 
 
 @app.local_entrypoint()
@@ -96,5 +126,5 @@ def main(folder: str = ".data/sample-room", output: str = ".data/room.ply"):
         raise FileExistsError(f"Choose another --output to preserve {path}")
     data = reconstruct.remote([(p.suffix.lower(), p.read_bytes()) for p in files])
     with path.open("xb") as stream:
-        stream.write(data)
+        stream.write(data["ply"])
     print(f"Saved {path}")
