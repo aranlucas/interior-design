@@ -4,7 +4,7 @@ import { Plus, Star, X } from "lucide-react";
 import { accept } from "../lib/studio-client";
 import { Strip } from "./studio-controls";
 import { Thumbnail } from "./thumbnail";
-import type { Design } from "../lib/types";
+import { designImage, type HistoryEntry } from "../lib/design-history";
 import type { StudioState } from "../hooks/use-studio";
 
 export function Filmstrips({ state }: { state: StudioState }) {
@@ -74,6 +74,7 @@ export function Filmstrips({ state }: { state: StudioState }) {
           viewport={viewport}
           roomId={room.id}
           designs={room.designs}
+          mediaPrefix={room.mediaPrefix}
           activeId={active?.id}
           locked={locked}
           generating={generating}
@@ -103,6 +104,7 @@ const DesignStrip = memo(function DesignStrip({
   viewport,
   roomId,
   designs,
+  mediaPrefix,
   activeId,
   locked,
   generating,
@@ -115,7 +117,8 @@ const DesignStrip = memo(function DesignStrip({
   "roomId" | "locked" | "generating" | "setDesignId" | "setBaseId" | "setView" | "deleteDesign"
 > & {
   viewport: RefObject<HTMLDivElement | null>;
-  designs: Design[];
+  designs: HistoryEntry[];
+  mediaPrefix?: string;
   activeId?: string;
 }) {
   const [savedOnly, setSavedOnly] = useState(false);
@@ -156,7 +159,7 @@ const DesignStrip = memo(function DesignStrip({
       >
         {indices.map((index, slot) => {
           const i = savedOnly ? saved[index] : index;
-          const d = designs[i];
+          const d = designImage(designs[i], mediaPrefix);
           const number = designs.length - i;
           const skipped = index - (indices[slot - 1] ?? -1) - 1;
           return (

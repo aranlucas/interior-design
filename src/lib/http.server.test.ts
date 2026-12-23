@@ -6,6 +6,7 @@ it.each([
   ["/rooms/office", "text/html; charset=utf-8"],
   ["/_serverFn/room", "application/json"],
   ["/api/rooms", "application/json"],
+  ["/api/generate", "application/json"],
   ["/api/reconstruct?roomId=office&resultId=model", "application/json"],
 ])("streams lossless gzip for %s without changing privacy headers", async (path, type) => {
   const request = new Request(`https://roomform.test${path}`, {

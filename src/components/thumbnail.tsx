@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, assetPreviewEdge, makePreview, studioUrls } from "../lib/studio-client";
 import { assetUrl, type Asset, type Design } from "../lib/types";
 
-type ThumbnailProps = { roomId: string; item: Asset | Design };
+type ThumbnailProps = { roomId: string; item: Asset | Pick<Design, "id" | "key" | "previewKey"> };
 
 export function Thumbnail({ roomId, item }: ThumbnailProps) {
   if (item.previewKey)

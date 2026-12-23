@@ -14,7 +14,7 @@ export function CompareVideo({
   roomName,
   onClose,
 }: {
-  design: Design;
+  design: Pick<Design, "id" | "key">;
   beforeKey: string;
   roomName: string;
   onClose: () => void;

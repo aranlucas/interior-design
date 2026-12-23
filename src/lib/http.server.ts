@@ -41,7 +41,7 @@ export function compressStudioResponse(request: Request, response: Response) {
   // Client-side navigation reads a private server function, skipping the HTML.
   const roomData =
     url.pathname === "/api/rooms" ||
-    (url.pathname.startsWith("/_serverFn/") &&
+    ((url.pathname.startsWith("/_serverFn/") || url.pathname === "/api/generate") &&
       response.headers.get("Cache-Control") === "private, no-store");
   const scene = url.pathname === "/api/reconstruct" && url.searchParams.has("resultId");
   if (!room && !((roomData || scene) && type.startsWith("application/json"))) return response;

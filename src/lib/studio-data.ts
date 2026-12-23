@@ -14,7 +14,8 @@ import { createContext, useContext } from "react";
 import { roomsOptions, roomOptions, studioKeys } from "./studio-queries";
 import { api, json, studioUrls } from "./studio-client";
 import { createFormControl } from "react-hook-form";
-import type { DesignChange, Room, RoomFields, RoomSummary } from "./types";
+import type { DesignChange, RoomFields, RoomSummary } from "./types";
+import type { StudioRoom } from "./design-history";
 
 export const summariesCollection = collectionOptions("room-summaries", (client) =>
   queryCollectionOptions({
@@ -42,12 +43,12 @@ export const studioRoomQuery = (id: string) => ({
   queryKey: ["studio", "selected-room", id] as const,
   query: (q: InitialQueryBuilder) => q.from({ room: roomCollection(id) }).findOne(),
 });
-export type RoomDraft = Pick<Room, "notes" | "style"> & {
+export type RoomDraft = Pick<StudioRoom, "notes" | "style"> & {
   imageSettings: ImageSettings;
   status: "Saving…" | "Saved" | "";
 };
 
-function applyDesignChange(designs: Room["designs"], change: DesignChange) {
+function applyDesignChange(designs: StudioRoom["designs"], change: DesignChange) {
   if ("deletedDesignId" in change) return designs.filter((d) => d.id !== change.deletedDesignId);
   return designs.map((d) => (d.id === change.designId ? { ...d, starred: change.starred } : d));
 }
@@ -59,12 +60,12 @@ export function createStudioData(queryClient: QueryClient) {
     summariesCollection,
   );
   const getRoom = (id: string) =>
-    db.collection<Room, string, QueryCollectionUtils<Room, string>>(roomCollection(id));
+    db.collection<StudioRoom, string, QueryCollectionUtils<StudioRoom, string>>(roomCollection(id));
   const forms = new Map<
     string,
     ReturnType<typeof createFormControl<RoomDraft>> & { revision: number }
   >();
-  function draftForm(room: Pick<Room, "id" | "notes" | "style" | "imageSettings">) {
+  function draftForm(room: Pick<StudioRoom, "id" | "notes" | "style" | "imageSettings">) {
     let form = forms.get(room.id);
     if (!form) {
       form = {
@@ -101,7 +102,7 @@ export function createStudioData(queryClient: QueryClient) {
         );
         // The optimistic collection still shows the pre-request history. A
         // generation can finish in the meantime and update the confirmed query.
-        const current = queryClient.getQueryData<Room[]>(studioKeys.room(id))?.[0];
+        const current = queryClient.getQueryData<StudioRoom[]>(studioKeys.room(id))?.[0];
         if (current)
           await collection.utils.writeUpdate({
             id,
@@ -114,7 +115,7 @@ export function createStudioData(queryClient: QueryClient) {
         }),
     );
   }
-  async function update(room: Room | RoomFields) {
+  async function update(room: StudioRoom | RoomFields) {
     const collection = getRoom(room.id);
     if ("designs" in room) await collection.utils.writeUpsert(room);
     else {
@@ -137,12 +138,12 @@ export function createStudioData(queryClient: QueryClient) {
     );
     return next;
   }
-  type Draft = Pick<Room, "notes" | "style" | "imageSettings">;
+  type Draft = Pick<StudioRoom, "notes" | "style" | "imageSettings">;
   const pacers = new Map<
     string,
     {
-      mutate: (draft: Draft) => Transaction<Room>;
-      latest?: Transaction<Room>;
+      mutate: (draft: Draft) => Transaction<StudioRoom>;
+      latest?: Transaction<StudioRoom>;
     }
   >();
   function saveDraft(id: string, draft: Draft) {
@@ -150,7 +151,7 @@ export function createStudioData(queryClient: QueryClient) {
     let pacer = pacers.get(id);
     if (!pacer) {
       pacer = {
-        mutate: createPacedMutations<Draft, Room>({
+        mutate: createPacedMutations<Draft, StudioRoom>({
           strategy: debounceStrategy({ wait: 500 }),
           onMutate: (value) => {
             if (rooms.has(id))

@@ -140,6 +140,26 @@ still carries the design metadata for selection and filtering. The browser test
 in `tests/design-history.e2e.ts` covers jumping to the far end, tabbing from
 a focused design and selecting an older saved design.
 
+### Loading older design details
+
+The initial room and the studio's generation refresh include full details for
+the newest 24 designs. Older entries carry image references, filter state,
+dates and labels. Opening a plan, model breakdown or guide for one of those
+entries requests the saved detail by room and design ID. The server checks the
+signed-in owner. The browser reuses that response across sections and keeps
+live edits separate. Opening the image or the comparison needs no detail lookup.
+Legacy file paths are preserved. The default generation API still returns the
+complete room.
+
+Against `2a81741`, seven alternating runs per build used the same startup
+settings with generated image names, JPEG preview paths, short prompts and
+generation metadata. With 1,500 designs the document fell from 1,395,466 to
+448,261 bytes decoded and from 123,206 to 69,745 bytes transferred. With 400
+designs the transfer went from 47,170 to 33,824 bytes. The median time until
+controls were enabled changed only slightly, from 520 to 508 ms for 1,500
+designs. Pictures in this fixture are placeholders. A first inspection of older
+details costs one authenticated round trip and requires connectivity.
+
 ## Dense 3D viewing
 
 A synthetic room had three calibrated cameras and 200,000 coloured points on a

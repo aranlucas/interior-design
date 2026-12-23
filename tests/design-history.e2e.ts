@@ -25,6 +25,10 @@ function seedHistory(roomId: string) {
         baseId: "",
         createdAt: "2025-01-01",
         starred: i === 0 || i === 99,
+        ...(i === 99 && {
+          plan: "Keep the fireplace clear",
+          generation: { model: "Original render", quality: "medium" as const, size: "1536x1024" },
+        }),
       })),
     );
   } finally {
@@ -67,6 +71,10 @@ test("a long history keeps keyboard focus and original numbers across scrolling 
     await expect(design(99)).toHaveCount(0);
     await design(1).tap();
     await expect(design(1)).toHaveAttribute("aria-pressed", "true");
+    await browser.locator(".plan > summary").tap();
+    await expect(browser.locator(".plan p")).toHaveText("Keep the fireplace clear");
+    await browser.locator(".design-details > summary").tap();
+    await expect(browser.locator(".design-details p")).toHaveText("Original render");
   } finally {
     const deleted = await fetch(url, {
       method: "DELETE",

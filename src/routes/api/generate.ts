@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { requireUser, sameOrigin } from "../../lib/auth.server";
+import { studioRoomById } from "../../lib/studio-bootstrap.server";
 import { getJob, roomById } from "../../lib/storage.server";
 import { startFinalRender, startGeneration } from "../../lib/generation.server";
 import { designInput, finalRenderInput, uuid } from "../../lib/validation";
@@ -26,13 +27,15 @@ export const Route = createFileRoute("/api/generate")({
           const value = params.get("jobId");
           const job = getJob(user.sub, value === null ? undefined : uuid.parse(value));
           if (value && !job) return new Response("Job not found", { status: 404 });
+          const readRoom =
+            request.headers.get("X-Roomform-History") === "summary" ? studioRoomById : roomById;
           const room =
             job?.status === "succeeded" && params.get("statusOnly") !== "1"
-              ? roomById(user.sub, job.roomId)
+              ? readRoom(user.sub, job.roomId)
               : undefined;
           return Response.json(
             { job: job || null, room },
-            { headers: { "Cache-Control": "no-store" } },
+            { headers: { "Cache-Control": room ? "private, no-store" : "no-store" } },
           );
         }),
     },
