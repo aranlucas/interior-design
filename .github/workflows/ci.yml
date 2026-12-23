@@ -23,10 +23,11 @@ jobs:
       - run: npm test
       - run: npm run lint
       - run: npm run fmt:check
-      - name: Build production bundle without external secrets
-        run: npm run build
-        env:
-          ROOMFORM_LOCAL: "true"
+      - name: Verify Railway builds the server without runtime credentials
+        run: |
+          command=$(jq -er '.build.buildCommand' railway.json)
+          bash -ec "$command"
+          test -s .output/server/index.mjs
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15
