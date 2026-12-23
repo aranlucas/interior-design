@@ -14,7 +14,7 @@ import { createContext, useContext } from "react";
 import { roomsOptions, roomOptions, studioKeys } from "./studio-queries";
 import { api, json, studioUrls } from "./studio-client";
 import { createFormControl } from "react-hook-form";
-import type { Room, RoomSummary } from "./types";
+import type { DesignChange, Room, RoomFields, RoomSummary } from "./types";
 
 export const summariesCollection = collectionOptions("room-summaries", (client) =>
   queryCollectionOptions({
@@ -46,6 +46,11 @@ export type RoomDraft = Pick<Room, "notes" | "style"> & {
   imageSettings: ImageSettings;
   status: "Saving…" | "Saved" | "";
 };
+
+function applyDesignChange(designs: Room["designs"], change: DesignChange) {
+  if ("deletedDesignId" in change) return designs.filter((d) => d.id !== change.deletedDesignId);
+  return designs.map((d) => (d.id === change.designId ? { ...d, starred: change.starred } : d));
+}
 
 export function createStudioData(queryClient: QueryClient) {
   const db = new DbClient({ queryClient });
@@ -84,8 +89,38 @@ export function createStudioData(queryClient: QueryClient) {
     tx.mutate(optimistic);
     await tx.when("settled");
   }
-  async function update(room: Room) {
-    await getRoom(room.id).utils.writeUpsert(room);
+  async function changeDesign(id: string, request: DesignChange) {
+    const collection = getRoom(id);
+    await change(
+      async () => {
+        const result = await api<DesignChange>(
+          studioUrls.roomChanges,
+          "deletedDesignId" in request
+            ? { ...json({ roomId: id, designId: request.deletedDesignId }), method: "DELETE" }
+            : { ...json({ roomId: id, ...request }), method: "PUT" },
+        );
+        // The optimistic collection still shows the pre-request history. A
+        // generation can finish in the meantime and update the confirmed query.
+        const current = queryClient.getQueryData<Room[]>(studioKeys.room(id))?.[0];
+        if (current)
+          await collection.utils.writeUpdate({
+            id,
+            designs: applyDesignChange(current.designs, result),
+          });
+      },
+      () =>
+        collection.update(id, (row) => {
+          row.designs = applyDesignChange(row.designs, request);
+        }),
+    );
+  }
+  async function update(room: Room | RoomFields) {
+    const collection = getRoom(room.id);
+    if ("designs" in room) await collection.utils.writeUpsert(room);
+    else {
+      if (!collection.has(room.id)) return;
+      await collection.utils.writeUpdate(room);
+    }
     await summaries.utils.writeUpsert({
       id: room.id,
       name: room.name,
@@ -129,8 +164,9 @@ export function createStudioData(queryClient: QueryClient) {
               if (!rooms.has(id)) return;
               const value = transaction.mutations[0]?.modified;
               if (!value) return;
-              await update(
-                await api<Room>(studioUrls.rooms, {
+              const { notes, style, imageSettings } = await api<Draft>(
+                `${studioUrls.rooms}?draftOnly=1`,
+                {
                   ...json({
                     roomId: id,
                     notes: value.notes,
@@ -138,8 +174,10 @@ export function createStudioData(queryClient: QueryClient) {
                     imageSettings: value.imageSettings,
                   }),
                   method: "PUT",
-                }),
+                },
               );
+              // A design can finish while the save is in flight. Only confirm the draft fields.
+              if (rooms.has(id)) await rooms.utils.writeUpdate({ id, notes, style, imageSettings });
             }),
         }),
       };
@@ -158,7 +196,24 @@ export function createStudioData(queryClient: QueryClient) {
       .catch(() => {});
     return persist(id, task);
   }
-  return { db, summaries, getRoom, change, update, saveDraft, runRoom, draftForm, watching };
+  return {
+    db,
+    summaries,
+    getRoom,
+    change,
+    changeDesign,
+    update,
+    saveDraft,
+    runRoom,
+    draftForm,
+    watching,
+  };
+}
+
+// The browser already has these collections. Replaying snapshots on navigation
+// would copy and reapply every room previously opened in this tab.
+export function studioHydration(data: StudioData) {
+  return typeof window === "undefined" ? data.db.dehydrate() : { collections: [] };
 }
 
 export async function preloadStudio(
@@ -171,7 +226,7 @@ export async function preloadStudio(
     queryClient.setQueryData(studioKeys.rooms(), initial.rooms);
     await data.db.preloadLiveQuery(studioRoomsQuery);
   }
-  return data.db.dehydrate();
+  return studioHydration(data);
 }
 export type StudioData = ReturnType<typeof createStudioData>;
 export const StudioDataContext = createContext<StudioData | null>(null);
@@ -184,5 +239,5 @@ export function useStudioData() {
 export async function preloadRoom(queryClient: QueryClient, data: StudioData, id: string) {
   await queryClient.ensureQueryData(roomOptions(id));
   await data.db.preloadLiveQuery(studioRoomQuery(id));
-  return data.db.dehydrate();
+  return studioHydration(data);
 }

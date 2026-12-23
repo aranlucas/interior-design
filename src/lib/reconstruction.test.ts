@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseColmapModel } from "./colmap-format";
-import { photoMatchesInput, reconstructionIsCurrent } from "./reconstruction";
+import { reconstructionIsCurrent } from "./reconstruction";
+import { photoMatchesInput } from "./validation";
 
 describe("recovered photo geometry", () => {
   it("converts camera extrinsics into camera positions and skips empty observation lines", () => {

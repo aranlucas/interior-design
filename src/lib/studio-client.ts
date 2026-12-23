@@ -1,5 +1,5 @@
 import type { User } from "./types";
-import { designModes, peopleOptions, lightingOptions, orientations } from "./validation";
+import { designModes, peopleOptions, lightingOptions, orientations } from "./design-options";
 export type Session = {
   user: User | null;
   local: boolean;
@@ -11,10 +11,13 @@ export type Session = {
 export const studioUrls = {
   session: "/api/session",
   rooms: "/api/rooms",
+  roomChanges: "/api/rooms?changeOnly=1",
+  reconstructionChanges: "/api/reconstruct?changeOnly=1",
   generation: "/api/generate",
   editDesign: "/api/designs/edit",
+  media: "/api/media",
   designPreview: "/api/designs/preview",
-  importReference: "/api/import",
+  importReference: "/api/import?changeOnly=1",
 } as const;
 export type View = "photo" | "room" | "design" | "compare";
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -127,44 +130,53 @@ export const orientationChoices: { id: Orientation; label: string }[] = [
 ];
 export const accept = "image/jpeg,image/png,image/webp";
 
+function downscale(image: ImageBitmap | HTMLCanvasElement | HTMLImageElement, edge: number) {
+  const width = image instanceof HTMLImageElement ? image.naturalWidth : image.width;
+  const height = image instanceof HTMLImageElement ? image.naturalHeight : image.height;
+  const scale = Math.min(1, edge / Math.max(width, height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+function jpeg(canvas: HTMLCanvasElement, quality: number) {
+  return new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error("Could not prepare photo."))),
+      "image/jpeg",
+      quality,
+    ),
+  );
+}
+
+export const assetPreviewEdge = 256;
+
 export async function compress(file: File) {
   if (!["image/jpeg", "image/png", "image/webp"].includes(file.type))
     throw new Error("Choose a JPG, PNG or WebP image.");
   if (file.size > 25_000_000) throw new Error("Choose a photo smaller than 25 MB.");
   const image = await createImageBitmap(file);
-  const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(image.width * scale);
-  canvas.height = Math.round(image.height * scale);
-  canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
-  image.close();
-  const blob = await new Promise<Blob>((resolve, reject) =>
-    canvas.toBlob(
-      (b) => (b ? resolve(b) : reject(new Error("Could not prepare photo."))),
-      "image/jpeg",
-      0.88,
-    ),
-  );
-  return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpeg", { type: "image/jpeg" });
-}
-
-/** Downscale a design to a filmstrip preview. JPEG, since WebP encoding is not universal. */
-export async function makePreview(source: Blob, edge = 640) {
-  const image = await createImageBitmap(source);
+  let canvas;
   try {
-    const scale = Math.min(1, edge / Math.max(image.width, image.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(image.width * scale));
-    canvas.height = Math.max(1, Math.round(image.height * scale));
-    canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error("Could not prepare preview."))),
-        "image/jpeg",
-        0.82,
-      ),
-    );
+    canvas = downscale(image, 1600);
   } finally {
     image.close();
   }
+  // Reuse the decoded pixels. A small original can serve as its own thumbnail.
+  const [blob, preview] = await Promise.all([
+    jpeg(canvas, 0.88),
+    Math.max(canvas.width, canvas.height) > assetPreviewEdge
+      ? makePreview(canvas, assetPreviewEdge).catch(() => undefined)
+      : undefined,
+  ]);
+  return {
+    file: new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpeg", { type: "image/jpeg" }),
+    preview,
+  };
+}
+
+export async function makePreview(source: HTMLCanvasElement | HTMLImageElement, edge: number) {
+  return jpeg(downscale(source, edge), 0.82);
 }

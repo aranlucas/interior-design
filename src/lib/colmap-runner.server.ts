@@ -11,6 +11,9 @@ import type { PhotoMatches, ReconstructedScene } from "./reconstruction";
 
 const execute = promisify(execFile);
 const binary = () => ENV.COLMAP_BIN || "colmap";
+// Some COLMAP builds abort in the FAISS index. Remember the working matcher
+// for that executable so subsequent jobs do not need to repeat a failed pass.
+let directMatcherFor: string | undefined;
 let engineProbe: { until: number; value: Promise<boolean> } | undefined;
 export async function reconstructionEngineAvailable() {
   if (engineProbe && engineProbe.until > Date.now()) return engineProbe.value;
@@ -43,31 +46,36 @@ export async function runColmap({
   signal: AbortSignal;
 }) {
   const directory = await mkdtemp(join(tmpdir(), "roomform-reconstruction-"));
-  const command = async (args: string[]) => {
+  const engine = binary();
+  const command = async (args: string[], allowMatcherFallback = false) => {
     signal.throwIfAborted();
     try {
-      await execute(binary(), [...args, "--log_target", "stderr"], {
+      await execute(engine, [...args, "--log_target", "stderr"], {
         signal,
         timeout: 300_000,
         maxBuffer: 8_000_000,
         env: { ...process.env, QT_QPA_PLATFORM: "offscreen" },
       });
+      return true;
     } catch (error) {
-      if (!signal.aborted)
-        console.error(
-          "COLMAP command failed",
-          args[0],
-          error && typeof error === "object" && "stderr" in error
-            ? String(error.stderr).slice(-1800)
-            : "Process interrupted",
-        );
+      if (signal.aborted) throw error;
+      const stderr =
+        error && typeof error === "object" && "stderr" in error
+          ? String(error.stderr)
+          : "Process interrupted";
+      if (
+        allowMatcherFallback &&
+        stderr.includes("faiss::FaissException") &&
+        stderr.includes("inverted_list_context")
+      )
+        return false;
+      console.error("COLMAP command failed", args[0], stderr.slice(-1800));
       throw error;
     }
   };
   try {
     const images = join(directory, "images"),
-      sparse = join(directory, "sparse"),
-      database = join(directory, "features.db");
+      sparse = join(directory, "sparse");
     await Promise.all([mkdir(images), mkdir(sparse)]);
     const names = new Map<string, string>();
     await progress("Preparing photos");
@@ -81,46 +89,62 @@ export async function runColmap({
       names.set(name, photo.id);
       await writeFile(join(images, name), bytes);
     }
-    await progress("Finding shared details");
-    await command([
-      "feature_extractor",
-      "--database_path",
-      database,
-      "--image_path",
-      images,
-      "--ImageReader.camera_model",
-      "SIMPLE_RADIAL",
-      "--FeatureExtraction.type",
-      "SIFT",
-      "--FeatureExtraction.use_gpu",
-      "0",
-      "--FeatureExtraction.num_threads",
-      "4",
-      "--FeatureExtraction.max_image_size",
-      "1600",
-      "--SiftExtraction.max_num_features",
-      "8192",
-      "--SiftExtraction.estimate_affine_shape",
-      "1",
-      "--SiftExtraction.domain_size_pooling",
-      "1",
-    ]);
-    await progress("Matching photo angles");
-    const matching = [
-      "--database_path",
-      database,
-      "--FeatureMatching.type",
-      "SIFT_BRUTEFORCE",
-      "--FeatureMatching.use_gpu",
-      "0",
-      "--FeatureMatching.num_threads",
-      "4",
-      "--FeatureMatching.guided_matching",
-      "1",
-      "--TwoViewGeometry.min_num_inliers",
-      matches ? "8" : "15",
-    ];
-    await command(["exhaustive_matcher", ...matching]);
+    // Direct matching uses a quadratic score matrix per image pair. Limit
+    // features and process one pair at a time only on the fallback path.
+    const matchPhotos = async (direct: boolean) => {
+      // Never reuse a partially populated feature database after a native abort.
+      const database = join(directory, direct ? "direct.db" : "features.db");
+      await progress("Finding shared details");
+      await command([
+        "feature_extractor",
+        "--database_path",
+        database,
+        "--image_path",
+        images,
+        "--ImageReader.camera_model",
+        "SIMPLE_RADIAL",
+        "--FeatureExtraction.type",
+        "SIFT",
+        "--FeatureExtraction.use_gpu",
+        "0",
+        "--FeatureExtraction.num_threads",
+        "4",
+        "--FeatureExtraction.max_image_size",
+        "1600",
+        "--SiftExtraction.max_num_features",
+        direct ? "1024" : "8192",
+        ...(direct ? ["--SiftExtraction.first_octave", "0"] : []),
+        "--SiftExtraction.estimate_affine_shape",
+        "1",
+        "--SiftExtraction.domain_size_pooling",
+        "1",
+      ]);
+      await progress("Matching photo angles");
+      const matching = [
+        "--database_path",
+        database,
+        "--FeatureMatching.type",
+        "SIFT_BRUTEFORCE",
+        "--FeatureMatching.use_gpu",
+        "0",
+        "--FeatureMatching.num_threads",
+        direct ? "1" : "4",
+        ...(direct ? ["--SiftMatching.cpu_brute_force_matcher", "1"] : []),
+        "--FeatureMatching.guided_matching",
+        "1",
+        "--TwoViewGeometry.min_num_inliers",
+        matches ? "8" : "15",
+      ];
+      const matched = await command(["exhaustive_matcher", ...matching], !direct);
+      return { database, matching, matched };
+    };
+    let features = await matchPhotos(directMatcherFor === engine);
+    if (!features.matched) {
+      console.warn("COLMAP's FAISS matcher failed. Retrying with direct CPU matching.");
+      features = await matchPhotos(true);
+      directMatcherFor = engine;
+    }
+    const { database, matching } = features;
     let initialPair: number[] | undefined;
     if (matches) {
       const path = join(directory, "manual-matches.txt");

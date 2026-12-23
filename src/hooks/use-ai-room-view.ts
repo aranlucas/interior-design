@@ -1,18 +1,22 @@
-import { useEffect, useLayoutEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { cameraInput } from "../lib/camera-input";
+import { observeSceneSize, sceneRender } from "../lib/scene-render";
 import type { RoomGuide } from "../lib/room-guide";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { polygonContains, type AiRoomLayout } from "../lib/ai-room-layout";
-import {
-  createAiRoomGroup,
-  sceneReflection,
-  scenePhotoCamera,
-  toSceneLayout,
-} from "../lib/ai-room-layout-geometry";
+import { createAiRoomGroup, scenePhotoCamera, toSceneLayout } from "../lib/ai-room-layout-geometry";
 export type Selection = { collection: "fixtures" | "products"; index: number };
 type View = {
   scene: THREE.Scene;
+  renderer: THREE.WebGLRenderer;
   camera: THREE.PerspectiveCamera;
   controls: OrbitControls;
   render: () => void;
@@ -22,6 +26,21 @@ type View = {
   capture: () => Pick<RoomGuide, "image" | "camera">;
 };
 const CAPTURE_EDGE = 2048;
+
+function sceneBounds(draft: AiRoomLayout) {
+  const { footprint, cameras, ceilingHeight } = toSceneLayout(draft);
+  const xs = footprint.map((p) => p.x);
+  const zs = footprint.map((p) => p.z);
+  return {
+    footprint,
+    cameras,
+    ceilingHeight,
+    minX: Math.min(...xs),
+    maxX: Math.max(...xs),
+    minZ: Math.min(...zs),
+    maxZ: Math.max(...zs),
+  };
+}
 
 function moveElement(current: AiRoomLayout, selection: Selection, x: number, z: number) {
   const next = structuredClone(current);
@@ -60,12 +79,13 @@ export function useAiRoomView({
     view = useRef<View | null>(null),
     model = useRef<ReturnType<typeof createAiRoomGroup> | null>(null),
     highlight = useRef<THREE.BoxHelper | null>(null);
-  const latest = useRef(draft);
+  const bounds = useMemo(() => sceneBounds(draft), [draft]);
+  const latest = useRef(bounds);
   const editingRef = useRef(editing);
   useLayoutEffect(() => {
-    latest.current = draft;
+    latest.current = bounds;
     editingRef.current = editing;
-  }, [draft, editing]);
+  }, [bounds, editing]);
   useEffect(() => {
     const element = host.current!;
     let renderer: THREE.WebGLRenderer;
@@ -82,6 +102,8 @@ export function useAiRoomView({
     renderer.setClearColor("#eeede9");
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
+    // The light and shadow casters stay fixed during orbit, zoom and camera changes.
+    renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     element.appendChild(renderer.domElement);
     const scene = new THREE.Scene(),
@@ -104,37 +126,25 @@ export function useAiRoomView({
     controls.minPolarAngle = 0.01;
     controls.enablePan = true;
     controls.minDistance = 0.2;
-    const render = () => {
+    const draw = () => {
       const current = model.current;
       if (current) {
         // Interior views get a ceiling; exterior and cutaway views stay open.
-        const footprint = toSceneLayout(latest.current).footprint;
+        const { footprint } = latest.current;
         current.ceiling.visible =
           camera.position.y < latest.current.ceilingHeight &&
           polygonContains(footprint, camera.position.x, camera.position.z);
       }
       renderer.render(scene, camera);
     };
-    const bounds = () => {
-      const footprint = toSceneLayout(latest.current).footprint;
-      const xs = footprint.map((p) => p.x),
-        zs = footprint.map((p) => p.z);
-      return {
-        footprint,
-        minX: Math.min(...xs),
-        maxX: Math.max(...xs),
-        minZ: Math.min(...zs),
-        maxZ: Math.max(...zs),
-      };
-    };
+    const { render, cancel } = sceneRender(draw);
     function fit(top = false) {
-      const current = latest.current;
-      const { minX, maxX, minZ, maxZ } = bounds();
-      const radius = Math.hypot(maxX - minX, maxZ - minZ, current.ceilingHeight) / 2;
+      const { minX, maxX, minZ, maxZ, ceilingHeight } = latest.current;
+      const radius = Math.hypot(maxX - minX, maxZ - minZ, ceilingHeight) / 2;
       const half = THREE.MathUtils.degToRad(camera.fov / 2),
         limited = Math.min(half, Math.atan(Math.tan(half) * camera.aspect));
       const distance = (radius / Math.sin(limited)) * 1.08;
-      controls.target.set((minX + maxX) / 2, current.ceilingHeight * 0.3, (minZ + maxZ) / 2);
+      controls.target.set((minX + maxX) / 2, ceilingHeight * 0.3, (minZ + maxZ) / 2);
       camera.position
         .copy(controls.target)
         .add(
@@ -148,7 +158,7 @@ export function useAiRoomView({
       render();
     }
     function eyeLevel() {
-      const { footprint, minX, maxX, minZ, maxZ } = bounds();
+      const { footprint, minX, maxX, minZ, maxZ } = latest.current;
       const center = new THREE.Vector3((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
       const direction = new THREE.Vector3().subVectors(controls.target, camera.position).setY(0);
       if (direction.lengthSq() < 1e-6) direction.set(0, 0, -1);
@@ -164,7 +174,7 @@ export function useAiRoomView({
       render();
     }
     function fromPhoto(index: number) {
-      const cam = toSceneLayout(latest.current).cameras?.[index];
+      const cam = latest.current.cameras?.[index];
       if (!cam) return;
       const pose = scenePhotoCamera(cam, camera.aspect);
       camera.fov = pose.fov;
@@ -177,9 +187,7 @@ export function useAiRoomView({
     }
     controls.addEventListener("change", render);
     let fitted = false;
-    const resize = () => {
-      const { width, height } = element.getBoundingClientRect();
-      if (!width || !height) return;
+    const resize = (width: number, height: number) => {
       renderer.setSize(width, height);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
@@ -194,13 +202,12 @@ export function useAiRoomView({
       setError("The 3D view was interrupted. Reload to restore the saved AI layout.");
     };
     renderer.domElement.addEventListener("webglcontextlost", lost);
-    const observer = new ResizeObserver(resize);
-    observer.observe(element);
 
     // Edit mode: click selects a fixture or product; dragging moves it across the floor.
     const raycaster = new THREE.Raycaster(),
       floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0),
-      pointer = new THREE.Vector2();
+      pointer = new THREE.Vector2(),
+      floorPoint = new THREE.Vector3();
     let drag:
       | { object: THREE.Object3D; offset: THREE.Vector3; selection: Selection; moved: boolean }
       | undefined;
@@ -211,11 +218,11 @@ export function useAiRoomView({
         -((event.clientY - rect.top) / rect.height) * 2 + 1,
       );
       raycaster.setFromCamera(pointer, camera);
-      return raycaster.ray.intersectPlane(floor, new THREE.Vector3());
+      return raycaster.ray.intersectPlane(floor, floorPoint);
     };
     const down = (event: PointerEvent) => {
       if (!editingRef.current || !model.current) return;
-      hitFloor(event);
+      const point = hitFloor(event);
       const hit = raycaster
         .intersectObject(model.current.group, true)
         .map((h) => {
@@ -228,7 +235,6 @@ export function useAiRoomView({
         setSelection(undefined);
         return;
       }
-      const point = hitFloor(event);
       const selection = { collection: hit.userData.collection, index: hit.userData.index };
       setSelection(selection);
       if (!point) return;
@@ -245,11 +251,12 @@ export function useAiRoomView({
       if (!drag) return;
       const point = hitFloor(event);
       if (!point) return;
-      const { minX, maxX, minZ, maxZ } = bounds();
+      const { minX, maxX, minZ, maxZ } = latest.current;
       drag.object.position.x = THREE.MathUtils.clamp(point.x + drag.offset.x, minX, maxX);
       drag.object.position.z = THREE.MathUtils.clamp(point.z + drag.offset.z, minZ, maxZ);
       drag.moved = true;
       highlight.current?.update();
+      renderer.shadowMap.needsUpdate = true;
       render();
     };
     const up = () => {
@@ -258,7 +265,7 @@ export function useAiRoomView({
       const { object, selection, moved } = drag;
       drag = undefined;
       if (!moved) return;
-      const across = sceneReflection(latest.current);
+      const across = latest.current.minX + latest.current.maxX;
       const round = (value: number) => Math.round(value * 1000) / 1000;
       const x = Math.max(0, round(across - object.position.x));
       const z = Math.max(0, round(object.position.z));
@@ -281,7 +288,8 @@ export function useAiRoomView({
         if (helper) helper.visible = false;
         renderer.setPixelRatio(1);
         renderer.setSize(width, height, false);
-        render();
+        // Capture needs pixels synchronously, before the next animation frame.
+        draw();
         return {
           image: renderer.domElement.toDataURL("image/jpeg", 0.92),
           camera: {
@@ -298,13 +306,16 @@ export function useAiRoomView({
         render();
       }
     }
-    view.current = { scene, camera, controls, render, fit, eyeLevel, fromPhoto, capture };
-    resize();
+    view.current = { scene, renderer, camera, controls, render, fit, eyeLevel, fromPhoto, capture };
+    const observer = observeSceneSize(element, resize, render);
     return () => {
       view.current = null;
       observer.disconnect();
       controls.removeEventListener("change", render);
       controls.dispose();
+      cancel();
+      model.current?.dispose();
+      model.current = null;
       sun.shadow.dispose();
       renderer.domElement.removeEventListener("webglcontextlost", lost);
       renderer.domElement.removeEventListener("pointerdown", down, { capture: true });
@@ -319,9 +330,23 @@ export function useAiRoomView({
   useEffect(() => {
     const current = view.current;
     if (!current) return;
-    const built = createAiRoomGroup(draft, inferred, fixtures);
-    model.current = built;
-    current.scene.add(built.group);
+    const previous = model.current;
+    if (!previous?.updatePlacements(draft, inferred, fixtures)) {
+      if (previous) {
+        current.scene.remove(previous.group);
+        previous.dispose();
+      }
+      model.current = createAiRoomGroup(draft, inferred, fixtures);
+      current.scene.add(model.current.group);
+    }
+    current.renderer.shadowMap.needsUpdate = true;
+  }, [draft, inferred, fixtures]);
+
+  // Selection must not replace the meshes, including the object held during a drag.
+  useEffect(() => {
+    const current = view.current;
+    const built = model.current;
+    if (!current || !built) return;
     const target =
       editing && selection
         ? built.group.children.find(
@@ -335,13 +360,10 @@ export function useAiRoomView({
     highlight.current = helper;
     current.render();
     return () => {
-      current.scene.remove(built.group);
-      built.dispose();
       if (helper) {
         current.scene.remove(helper);
         helper.dispose();
       }
-      if (model.current === built) model.current = null;
       highlight.current = null;
     };
   }, [draft, inferred, fixtures, editing, selection]);

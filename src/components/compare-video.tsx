@@ -4,6 +4,7 @@ import { Dialog } from "./studio-controls";
 import { assetUrl } from "../lib/types";
 import type { Design } from "../lib/types";
 const SECONDS = 5;
+const FPS = 30;
 const MAX = 1536;
 const TYPES = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"];
 const smooth = (t: number) => t * t * (3 - 2 * t);
@@ -19,75 +20,59 @@ export function CompareVideo({
   onClose: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const imagesRef = useRef<{ before: HTMLImageElement; after: HTMLImageElement } | null>(null);
-  const rafRef = useRef(0);
+  const beforeRef = useRef<HTMLImageElement>(null);
+  const afterRef = useRef<HTMLImageElement>(null);
+  const recording = useRef<AbortController | null>(null);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const supported = typeof MediaRecorder !== "undefined";
   function drawFrame(phase: number) {
     const canvas = canvasRef.current;
-    const images = imagesRef.current;
-    if (!canvas || !images) return;
+    const before = beforeRef.current;
+    const after = afterRef.current;
+    if (!canvas || !before || !after) return;
     const ctx = canvas.getContext("2d")!;
     const alpha =
       phase < 0.4 ? smooth(phase / 0.4) : phase < 0.6 ? 1 : smooth(Math.max(0, (1 - phase) / 0.4));
-    ctx.drawImage(images.before, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(before, 0, 0, canvas.width, canvas.height);
     if (alpha > 0) {
       const scale = Math.min(
-        canvas.width / images.after.naturalWidth,
-        canvas.height / images.after.naturalHeight,
+        canvas.width / after.naturalWidth,
+        canvas.height / after.naturalHeight,
       );
-      const width = images.after.naturalWidth * scale;
-      const height = images.after.naturalHeight * scale;
+      const width = after.naturalWidth * scale;
+      const height = after.naturalHeight * scale;
       ctx.globalAlpha = alpha;
-      ctx.drawImage(
-        images.after,
-        (canvas.width - width) / 2,
-        (canvas.height - height) / 2,
-        width,
-        height,
-      );
+      ctx.drawImage(after, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
       ctx.globalAlpha = 1;
     }
   }
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      const load = (key: string) =>
-        new Promise<HTMLImageElement>((resolve, reject) => {
-          const img = new Image();
-          img.onload = () => resolve(img);
-          img.onerror = () => reject(new Error("Could not load the design images."));
-          img.src = assetUrl(key);
-        });
-      const [before, after] = await Promise.all([load(beforeKey), load(design.key)]);
-      if (cancelled) return;
-      imagesRef.current = { before, after };
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const scale = Math.min(1, MAX / Math.max(before.naturalWidth, before.naturalHeight));
-      canvas.width = Math.round(before.naturalWidth * scale);
-      canvas.height = Math.round(before.naturalHeight * scale);
-      setReady(true);
-    })().catch((e: unknown) =>
-      setError(e instanceof Error ? e.message : "Could not load the design images."),
-    );
+    const before = new Image();
+    before.src = assetUrl(beforeKey);
+    const after = afterRef.current!;
+    void Promise.all([before.decode(), after.decode()])
+      .then(() => {
+        const canvas = canvasRef.current;
+        if (cancelled || !canvas) return;
+        beforeRef.current = before;
+        const scale = Math.min(1, MAX / Math.max(before.naturalWidth, before.naturalHeight));
+        canvas.width = Math.round(before.naturalWidth * scale);
+        canvas.height = Math.round(before.naturalHeight * scale);
+        drawFrame(0);
+        setReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) setError("Could not load the design images.");
+      });
     return () => {
       cancelled = true;
-      cancelAnimationFrame(rafRef.current);
+      recording.current?.abort();
     };
   }, [beforeKey, design.key]);
-  useEffect(() => {
-    if (!ready || busy) return;
-    const start = performance.now();
-    const draw = (t: number) => {
-      drawFrame(((t - start) / (SECONDS * 1000)) % 1);
-      rafRef.current = requestAnimationFrame(draw);
-    };
-    rafRef.current = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(rafRef.current);
-  }, [ready, busy]);
+
   async function exportVideo() {
     const canvas = canvasRef.current;
     if (!canvas || !ready) return;
@@ -97,30 +82,40 @@ export function CompareVideo({
       return;
     }
     setBusy(true);
+    setError("");
+    const controller = new AbortController();
+    recording.current = controller;
+    let stream: MediaStream | undefined;
+    let frame = 0;
     try {
-      const stream = canvas.captureStream(30);
+      stream = canvas.captureStream(FPS);
       const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 });
       const chunks: Blob[] = [];
-      recorder.ondataavailable = (e) => {
-        if (e.data.size) chunks.push(e.data);
-      };
-      const stopped = new Promise<Blob>((resolve) => {
-        recorder.onstop = () => resolve(new Blob(chunks, { type: mime.split(";")[0] }));
-      });
-      recorder.start();
-      const start = performance.now();
-      await new Promise<void>((resolve) => {
-        const draw = (t: number) => {
-          const phase = Math.min(1, (t - start) / (SECONDS * 1000));
-          drawFrame(phase);
-          if (phase < 1) rafRef.current = requestAnimationFrame(draw);
-          else resolve();
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        controller.signal.addEventListener("abort", () => reject(controller.signal.reason), {
+          once: true,
+        });
+        recorder.ondataavailable = (e) => {
+          if (e.data.size) chunks.push(e.data);
         };
-        rafRef.current = requestAnimationFrame(draw);
+        recorder.onerror = () => reject(new Error("Could not record the video."));
+        recorder.onstop = () => resolve(new Blob(chunks, { type: mime.split(";")[0] }));
+        recorder.start();
+        const start = performance.now();
+        let lastFrame = -1;
+        const draw = (t: number) => {
+          const elapsed = Math.max(0, t - start);
+          const index = Math.floor((elapsed * FPS) / 1000);
+          if (index !== lastFrame) {
+            drawFrame(Math.min(1, elapsed / (SECONDS * 1000)));
+            lastFrame = index;
+          }
+          if (elapsed < SECONDS * 1000) frame = requestAnimationFrame(draw);
+          else recorder.stop();
+        };
+        frame = requestAnimationFrame(draw);
       });
-      recorder.stop();
-      stream.getTracks().forEach((track) => track.stop());
-      const blob = await stopped;
+      if (controller.signal.aborted) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -130,9 +125,15 @@ export function CompareVideo({
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not record the video.");
+      if (!controller.signal.aborted) {
+        drawFrame(0);
+        setError(e instanceof Error ? e.message : "Could not record the video.");
+      }
     } finally {
-      setBusy(false);
+      cancelAnimationFrame(frame);
+      stream?.getTracks().forEach((track) => track.stop());
+      recording.current = null;
+      if (!controller.signal.aborted) setBusy(false);
     }
   }
   return (
@@ -141,7 +142,16 @@ export function CompareVideo({
         A {SECONDS}-second crossfade from before to after and back, recorded right in the browser.
       </p>
       <div className="editor-canvas">
-        <canvas ref={canvasRef} aria-label="Before and after preview" />
+        <div className="video-preview">
+          <canvas ref={canvasRef} aria-label="Before and after preview" />
+          <img
+            ref={afterRef}
+            src={assetUrl(design.key)}
+            alt=""
+            hidden={!ready || busy}
+            style={{ animationDuration: `${SECONDS}s` }}
+          />
+        </div>
         {!ready && <LoaderCircle className="spin" size={22} aria-label="Loading designs" />}
       </div>
       <button

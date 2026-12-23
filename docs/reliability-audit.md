@@ -18,7 +18,7 @@ External trust: public import validates HTTPS/DNS/redirects and pins DNS; OpenAI
 
 ## Reconciled/rejected hypotheses
 
-- Attachment/deletion blob writes are inside `mutateRooms` transactions; existing trigger-based tests protect rollback. No evidence of blob/record partial deletion here.
+- Room transactions include the related media writes and deletions. Trigger-based tests protect rollback. No evidence of blob/record partial deletion here.
 - Tenant isolation uses hashed subjects, not caller-supplied prefixes; room/reference/design IDs are looked up in owner rooms. No demonstrated cross-account access.
 - Reconstruction already rechecks global admission after the asynchronous engine probe and keeps a prior result on failure. No duplicate-start finding there.
 - Single-replica SQLite initialization marks running generation jobs interrupted and removes stale leases; multi-replica coordination is outside the documented deployment contract.

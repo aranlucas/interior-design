@@ -1478,6 +1478,33 @@ img {
   height: auto;
   background: var(--viewing);
 }
+.video-preview {
+  position: relative;
+  display: flex;
+  max-width: 100%;
+}
+/* Composite the same smoothstep fade as the recorder without repainting the canvas. */
+.video-preview img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  animation: compare-fade cubic-bezier(0.33333, 0, 0.66667, 1) infinite;
+}
+.video-preview img[hidden] {
+  display: none;
+}
+@keyframes compare-fade {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  40%,
+  60% {
+    opacity: 1;
+  }
+}
 .toast {
   position: fixed;
   left: 50%;

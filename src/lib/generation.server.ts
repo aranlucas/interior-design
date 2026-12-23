@@ -6,8 +6,9 @@ import {
   assertImageBudget,
   createJob,
   finishJob,
-  rooms,
-  mutateRooms,
+  roomFields,
+  designById,
+  mutateRoom,
   claimGeneration,
   releaseGeneration,
   load,
@@ -42,7 +43,7 @@ async function loadReference(key: string) {
   if (!bytes) throw new Error("A reference image is missing. Please upload it again.");
   return bytes;
 }
-/** Prompts are kept beside the image, not in rooms.json, which every poll re-reads. */
+/** Keep prompts beside the image to limit the size of room metadata. */
 const promptKeyFor = (designKey: string) => designKey.replace(/\.png$/, "-prompt.txt");
 const promptBlob = (design: Design, prompt: string) => ({
   key: design.promptKey!,
@@ -93,26 +94,18 @@ async function admitJob(owner: string, roomId: string, ttl: number, admit: () =>
     throw error;
   }
 }
-/** Save design blobs, then append designs to the room; remove every blob if either step fails. */
+/** Publish an edit or a final render and its media in one commit. */
 async function persistDesigns(
   owner: string,
   roomId: string,
   designs: Design[],
   blobs: { key: string; bytes: Uint8Array; type: string }[],
 ) {
-  try {
+  return mutateRoom(owner, roomId, ({ prepend }) => {
     for (const blob of blobs) writeObject(blob.key, blob.bytes, blob.type);
-    const target = await mutateRooms(owner, (latest) => {
-      const target = latest.find((r) => r.id === roomId);
-      if (!target) throw new Error("Room was removed during generation.");
-      target.designs.unshift(...designs);
-      return target;
-    });
-    return target.designs[0].id;
-  } catch (error) {
-    for (const blob of blobs) remove(blob.key);
-    throw error;
-  }
+    prepend(designs);
+    return designs[0].id;
+  });
 }
 export async function startGeneration(owner: string, raw: z.input<typeof designInput>) {
   const input = designInput.parse(raw);
@@ -121,8 +114,7 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
   const model = defaultImageModel;
   if (!aiConnection().apiKey)
     throw new Error("Configure an AI provider on the server to generate a design.");
-  const all = await rooms(u.sub);
-  const room = all.find((r) => r.id === input.roomId);
+  const room = roomFields(u.sub, input.roomId);
   if (!room) throw new Response("Room not found", { status: 404 });
   const base =
     input.baseId && input.mode !== "freestyle"
@@ -141,7 +133,7 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
   // Empty mode never uses references; sending them only invites the model to add furniture.
   const refs = input.mode === "empty" ? [] : selected;
   const previous = input.previousDesignId
-    ? room.designs.find((d) => d.id === input.previousDesignId)
+    ? designById(owner, room.id, input.previousDesignId)
     : undefined;
   if (input.previousDesignId && !previous) throw new Error("Previous design not found.");
   const count = input.count ?? 1;
@@ -167,9 +159,7 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
     );
     images = await Promise.all(ordered.map((asset) => loadReference(asset.key)));
     if (guide) images.unshift(guide.image);
-    await mutateRooms(u.sub, (latest) => {
-      const target = latest.find((r) => r.id === room.id);
-      if (!target) throw new Error("Room was removed before generation started.");
+    await mutateRoom(u.sub, room.id, ({ room: target }) => {
       if (input.roomGuide) assertCurrentGuide(target, input.roomGuide.resultId);
       target.notes = input.notes;
       target.style = input.style;
@@ -189,7 +179,7 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
     u.sub,
     job.id,
     async () => {
-      const current = (await rooms(u.sub)).find((r) => r.id === room.id);
+      const current = roomFields(u.sub, room.id);
       if (!current) throw new Error("Room was removed before generation started.");
       if (input.roomGuide) assertCurrentGuide(current, input.roomGuide.resultId);
       const plan =
@@ -302,14 +292,11 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
             await save(design.guide.layoutKey, guide.snapshot, "application/json");
           }
         });
-        await save(promptKey, prompt, "text/plain");
-        const target = await mutateRooms(u.sub, (latest) => {
-          const target = latest.find((r) => r.id === room.id);
-          if (!target) throw new Error("Room was removed during generation.");
-          target.designs.unshift(...designs);
-          return target;
+        return await mutateRoom(u.sub, room.id, ({ prepend }) => {
+          writeObject(promptKey, prompt, "text/plain");
+          prepend(designs);
+          return designs[0].id;
         });
-        return target.designs[0].id;
       } catch (error) {
         for (const design of designs) {
           for (const key of [
@@ -333,9 +320,9 @@ export async function startFinalRender(owner: string, input: { roomId: string; d
   if (!aiConnection().apiKey)
     throw new Error("Configure an AI provider on the server to render a design.");
   const model = defaultImageModel;
-  const room = (await rooms(owner)).find((r) => r.id === input.roomId);
+  const room = roomFields(owner, input.roomId);
   if (!room) throw new Response("Room not found", { status: 404 });
-  const source = room.designs.find((d) => d.id === input.designId);
+  const source = designById(owner, room.id, input.designId);
   if (!source) throw new Error("Design not found.");
   let bytes!: Uint8Array;
   const { job, releaseWork } = await admitJob(owner, room.id, 300_000, async () => {
@@ -424,9 +411,9 @@ export async function startEditGeneration(
 ) {
   if (!aiConnection().apiKey)
     throw new Error("Configure an AI provider on the server to edit a design.");
-  const room = (await rooms(owner)).find((r) => r.id === input.roomId);
+  const room = roomFields(owner, input.roomId);
   if (!room) throw new Response("Room not found", { status: 404 });
-  const source = room.designs.find((d) => d.id === input.designId);
+  const source = designById(owner, room.id, input.designId);
   if (!source) throw new Error("Design not found.");
   const refs = (input.assetIds ?? []).map((id) =>
     room.assets.find((a) => a.id === id && a.kind !== "room"),

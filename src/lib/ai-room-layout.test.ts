@@ -89,6 +89,24 @@ describe("AI layout geometry", () => {
       model.dispose();
     }
   });
+  it("moves and turns the same island in scene coordinates but rejects a changed shape", () => {
+    const plan = exampleAiRoomLayout();
+    const model = createAiRoomGroup(plan, true, true);
+    try {
+      const island = model.group.children.find((o) => o.userData.kind === "island")!;
+      const edit = structuredClone(plan);
+      Object.assign(edit.fixtures[0], { x: 1.25, z: 2, yawDegrees: 90 });
+      expect(model.updatePlacements(edit, true, true)).toBe(true);
+      // The room is 4 m wide. The plan's right is the scene's left.
+      expect(island.position.toArray()).toEqual([2.75, 0, 2]);
+      expect(island.rotation.y).toBeCloseTo(-Math.PI / 2);
+      expect(model.updatePlacements(edit, false, true)).toBe(false);
+      edit.fixtures[0].width += 0.25;
+      expect(model.updatePlacements(edit, true, true)).toBe(false);
+    } finally {
+      model.dispose();
+    }
+  });
   it("cuts a real window hole in a wall instead of drawing a window over a solid plane", () => {
     const model = createAiRoomGroup(exampleAiRoomLayout(), true, true);
     const walls = model.group.children.filter((object) => object.userData.kind === "wall");

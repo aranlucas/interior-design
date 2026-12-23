@@ -6,7 +6,10 @@ import { validateAiRoomLayout } from "./ai-room-layout";
 import { jpegDimensions } from "./image-size";
 import { load, ownerPrefix } from "./storage.server";
 
-export function assertCurrentGuide(room: Room, resultId: string) {
+export function assertCurrentGuide(
+  room: Pick<Room, "assets" | "reconstruction" | "id">,
+  resultId: string,
+) {
   const result = room.reconstruction?.result;
   if (!result || result.id !== resultId || result.kind !== "ai-layout")
     throw new Response("That AI layout is no longer available. Refresh and capture a new view.", {
@@ -25,7 +28,11 @@ export function assertCurrentGuide(room: Room, resultId: string) {
   return result;
 }
 
-export async function prepareRoomGuide(owner: string, room: Room, guide: RoomGuide) {
+export async function prepareRoomGuide(
+  owner: string,
+  room: Pick<Room, "assets" | "reconstruction" | "id">,
+  guide: RoomGuide,
+) {
   const result = assertCurrentGuide(room, guide.resultId);
   if (!result.key.startsWith(`${ownerPrefix(owner)}${room.id}/`))
     throw new Response("Reconstruction not found", { status: 404 });

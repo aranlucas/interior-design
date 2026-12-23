@@ -4,46 +4,46 @@ import { selectAiRoomPhotos, validateAiRoomLayout } from "./ai-room-layout";
 import { z } from "zod";
 import type { ReconstructedScene } from "./reconstruction";
 import { acquireHeavyWork } from "./heavy-work.server";
-import { reconstructionInput } from "./reconstruction";
+import { reconstructionInput } from "./validation";
 import { reconstructionEngineAvailable, runColmap } from "./colmap-runner.server";
 import { runAiRoomLayout } from "./ai-room-layout.server";
 import {
   assertImageBudget,
   load,
-  mutateRooms,
+  mutateRoom,
   ownerPrefix,
-  rooms,
-  save,
+  roomById,
+  roomFields,
+  writeObject,
   remove,
 } from "./storage.server";
-import type { ReconstructionJob, Room } from "./types";
+import type { ReconstructionJob, RoomFields } from "./types";
 
 type Running = { owner: string; roomId: string; controller: AbortController };
 const runtime = globalThis as typeof globalThis & { roomformReconstruction?: Map<string, Running> };
 const running = (runtime.roomformReconstruction ??= new Map());
 
-export async function reconstructionRoom(owner: string, roomId: string) {
-  let room = (await rooms(owner)).find((r) => r.id === roomId);
+export async function reconstructionRoom(owner: string, roomId: string, includeHistory = true) {
+  let room = includeHistory ? roomById(owner, roomId) : roomFields(owner, roomId);
   if (!room) throw new Response("Room not found", { status: 404 });
   if (room.reconstruction?.status === "running" && !running.has(room.reconstruction.id)) {
     const id = room.reconstruction.id;
-    room = await mutateRooms(owner, (all) => {
-      const target = all.find((r) => r.id === roomId)!;
-      if (target.reconstruction?.id === id) {
+    room = await mutateRoom(owner, roomId, ({ room: target, full }) => {
+      if (target.reconstruction?.id === id && target.reconstruction.status === "running") {
         target.reconstruction.status = "failed";
         target.reconstruction.error =
           "The build was interrupted by a server restart. Build the room again to retry.";
         target.reconstruction.updatedAt = new Date().toISOString();
       }
-      return target;
+      return includeHistory ? full() : target;
     });
   }
   return room;
 }
 
-export async function startReconstruction(owner: string, value: unknown) {
+export async function startReconstruction(owner: string, value: unknown, changeOnly = false) {
   const input = reconstructionInput.parse(value);
-  const room = await reconstructionRoom(owner, input.roomId);
+  const room = await reconstructionRoom(owner, input.roomId, false);
   const photos = room.assets.filter((a) => a.kind === "room");
   if (input.mode === "modal") {
     if (photos.length < 3 || photos.length > 12)
@@ -97,11 +97,9 @@ export async function startReconstruction(owner: string, value: unknown) {
     result: room.reconstruction?.result,
   };
   try {
-    const updated = await mutateRooms(owner, (all) => {
-      const target = all.find((r) => r.id === room.id);
-      if (!target) throw new Response("Room not found", { status: 404 });
+    const updated = await mutateRoom(owner, room.id, ({ room: target, full }) => {
       target.reconstruction = job;
-      return target;
+      return changeOnly ? target : full();
     });
     void settle(owner, updated, controller, input.matches, releaseWork).catch((error) =>
       console.error("Could not settle room reconstruction", error),
@@ -116,22 +114,19 @@ export async function startReconstruction(owner: string, value: unknown) {
 
 async function settle(
   owner: string,
-  room: Room,
+  room: RoomFields,
   controller: AbortController,
   matches: Parameters<typeof runColmap>[0]["matches"],
   releaseWork: () => void,
 ) {
   const job = room.reconstruction!;
   const deadline = AbortSignal.timeout(12 * 60_000);
-  let resultKey: string | undefined;
-  const update = (edit: (job: ReconstructionJob, target: Room) => void) =>
-    mutateRooms(owner, (all) => {
-      const target = all.find((r) => r.id === room.id);
-      if (!target || target.reconstruction?.id !== job.id)
+  const update = (edit: (job: ReconstructionJob, target: RoomFields) => void) =>
+    mutateRoom(owner, room.id, ({ room: target }) => {
+      if (target.reconstruction?.id !== job.id)
         throw new Error("The room was removed or this build was replaced.");
       edit(target.reconstruction, target);
       target.reconstruction.updatedAt = new Date().toISOString();
-      return target;
     });
   try {
     const photos = room.assets.filter((a) => a.kind === "room");
@@ -163,20 +158,25 @@ async function settle(
           : await runColmap(options);
     const { scene, components } = output;
     options.signal.throwIfAborted();
-    resultKey = `${ownerPrefix(owner)}${room.id}/reconstruction-${job.id}.json`;
-    if (output.ply) await save(resultKey + ".ply", output.ply, "application/octet-stream");
-    await save(resultKey, JSON.stringify(scene), "application/json");
+    const resultKey = `${ownerPrefix(owner)}${room.id}/reconstruction-${job.id}.json`;
+    const data = JSON.stringify(scene);
     await update((value, target) => {
       options.signal.throwIfAborted();
       if (!job.photoIds.every((id) => target.assets.some((a) => a.id === id && a.kind === "room")))
         throw new Error(
           "Room photos changed during the build. Build again using the current photos.",
         );
+      if (output.ply) writeObject(resultKey + ".ply", output.ply, "application/octet-stream");
+      writeObject(resultKey, data, "application/json");
+      if (job.result && job.result.key !== resultKey) {
+        remove(job.result.key);
+        if (job.result.kind === "dense") remove(job.result.key + ".ply");
+      }
       value.status = "succeeded";
       value.stage = scene.kind === "ai-layout" ? "AI-estimated layout ready" : "3D preview ready";
       value.result = {
         id: job.id,
-        key: resultKey!,
+        key: resultKey,
         photoIds: job.photoIds,
         registeredIds: scene.cameras.map((c) => c.assetId),
         pointCount: output.pointCount ?? scene.positions.length / 3,
@@ -187,15 +187,7 @@ async function settle(
         fixtureCount: scene.layout?.fixtures.length,
       };
     });
-    if (job.result && job.result.key !== resultKey) {
-      remove(job.result.key);
-      if (job.result.kind === "dense") remove(job.result.key + ".ply");
-    }
   } catch (error) {
-    if (resultKey) {
-      remove(resultKey);
-      remove(resultKey + ".ply");
-    }
     try {
       await update((value) => {
         value.status = controller.signal.aborted ? "cancelled" : "failed";
@@ -232,9 +224,9 @@ export const aiLayoutEditInput = z.object({
 });
 
 /** Replace the saved AI layout with a client-edited version of the same build. */
-export async function saveAiLayoutEdits(owner: string, value: unknown) {
+export async function saveAiLayoutEdits(owner: string, value: unknown, changeOnly = false) {
   const input = aiLayoutEditInput.parse(value);
-  const room = await reconstructionRoom(owner, input.roomId);
+  const room = await reconstructionRoom(owner, input.roomId, false);
   const job = room.reconstruction;
   const result = job?.result;
   if (!result || result.id !== input.resultId || result.kind !== "ai-layout")
@@ -268,15 +260,18 @@ export async function saveAiLayoutEdits(owner: string, value: unknown) {
   )
     throw new Response("Place products from this room's references.", { status: 400 });
   const next: ReconstructedScene = { ...scene, layout };
-  await save(result.key, JSON.stringify(next), "application/json");
-  const updated = await mutateRooms(owner, (all) => {
-    const target = all.find((r) => r.id === room.id);
-    if (!target || target.reconstruction?.result?.id !== result.id)
+  const data = JSON.stringify(next);
+  const updated = await mutateRoom(owner, room.id, ({ room: target, full }) => {
+    if (
+      target.reconstruction?.result?.id !== result.id ||
+      target.reconstruction.status === "running"
+    )
       throw new Response("That AI layout was replaced while saving. Refresh and try again.", {
         status: 409,
       });
+    writeObject(result.key, data, "application/json");
     target.reconstruction.result.fixtureCount = layout.fixtures.length;
-    return target;
+    return changeOnly ? target : full();
   });
   return { room: updated, scene: next };
 }

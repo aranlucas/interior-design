@@ -73,6 +73,72 @@ it("merges typing into the newest text after a 500ms quiet period and saves the 
   ]);
   await close();
 });
+it("keeps a newly finished design when a delayed draft receipt arrives", async () => {
+  const { data, fetch, close } = await setup();
+  const design = { id: "new", key: "new.png", baseId: "", prompt: "", createdAt: "" };
+  fetch.mockImplementationOnce(async () => {
+    await data.update({ ...room, designs: [design] });
+    return Response.json({ notes: "Saved brief", style: "Japandi" });
+  });
+  const save = data.saveDraft("a", { notes: "Saved brief", style: "Japandi" });
+  await vi.advanceTimersByTimeAsync(500);
+  await save.when("settled");
+  expect(data.getRoom("a").get("a")).toMatchObject({ notes: "Saved brief", designs: [design] });
+  expect(data.summaries.get("a")?.name).toBe("Before");
+  await close();
+});
+
+it("merges a saved star into the latest design history when generation finishes first", async () => {
+  const { data, fetch, close } = await setup();
+  const old = { id: "old", key: "old.png", baseId: "", prompt: "", createdAt: "" };
+  const added = { ...old, id: "new", key: "new.png" };
+  try {
+    await data.update({ ...room, designs: [old] });
+    fetch.mockImplementationOnce(async () => {
+      await data.update({ ...room, designs: [added, old] });
+      return Response.json({ designId: old.id, starred: true });
+    });
+    await data.changeDesign("a", { designId: old.id, starred: true });
+    expect(data.getRoom("a").get("a")?.designs).toEqual([added, { ...old, starred: true }]);
+  } finally {
+    await close();
+  }
+});
+
+it("restores a design if its optimistic deletion is rejected", async () => {
+  const { data, fetch, close } = await setup();
+  const design = { id: "old", key: "old.png", baseId: "", prompt: "", createdAt: "" };
+  try {
+    await data.update({ ...room, designs: [design] });
+    fetch.mockResolvedValueOnce(Response.json({ error: "Try again" }, { status: 409 }));
+    await expect(data.changeDesign("a", { deletedDesignId: design.id })).rejects.toThrow();
+    expect(data.getRoom("a").get("a")?.designs).toEqual([design]);
+  } finally {
+    await close();
+  }
+});
+
+it("accepts a rename without replacing newer designs or recreating a deleted room", async () => {
+  const { data, close } = await setup();
+  const collection = data.getRoom(room.id);
+  const design = { id: "new", key: "new.png", baseId: "", prompt: "", createdAt: "" };
+  const { designs: _history, ...fields } = room;
+  try {
+    await data.update({ ...room, designs: [design] });
+    await data.update({ ...fields, name: "Renamed" });
+    expect(collection.get(room.id)).toMatchObject({ name: "Renamed", designs: [design] });
+    expect(data.summaries.get(room.id)?.name).toBe("Renamed");
+
+    await collection.utils.writeDelete(room.id);
+    await data.summaries.utils.writeDelete(room.id);
+    await data.update({ ...fields, name: "Delayed rename" });
+    expect(collection.has(room.id)).toBe(false);
+    expect(data.summaries.has(room.id)).toBe(false);
+  } finally {
+    await close();
+  }
+});
+
 it("drains autosave before rename and deletion, never resurrecting the deleted room", async () => {
   const { data, server, close } = await setup();
   const tx = data.saveDraft("a", { notes: "saved first", style: "Japandi" });

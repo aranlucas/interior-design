@@ -6,6 +6,7 @@ import { join } from "node:path";
 vi.mock("ai", () => ({ generateImage: vi.fn() }));
 import { generateImage } from "ai";
 import * as storage from "./storage.server";
+import { deleteDesign } from "./room-actions.server";
 import { startEditGeneration, startFinalRender, startGeneration } from "./generation.server";
 
 // A 1×1 PNG: usable as a room photo, a generated design, and a matching brush-edit mask.
@@ -63,9 +64,9 @@ it("refuses paid work at the daily cap, even after the designs are deleted, unti
   expect(await settled(owner, startGeneration(owner, input))).toBe("succeeded");
   // Admitted at $0.39 of $0.50; afterwards the user has spent $0.78.
   expect(await settled(owner, startGeneration(owner, input))).toBe("succeeded");
-  await storage.mutateRooms(owner, (all) => {
-    all[0].designs = [];
-  });
+  for (const design of (await storage.rooms(owner))[0].designs)
+    await deleteDesign(owner, input.roomId, design.id);
+  expect((await storage.rooms(owner))[0].designs).toEqual([]);
   await expect(startGeneration(owner, input)).rejects.toMatchObject({ status: 429 });
   expect(generateImage).toHaveBeenCalledTimes(2);
   // Each user has their own budget, and the refusal leaves the server free for other work.

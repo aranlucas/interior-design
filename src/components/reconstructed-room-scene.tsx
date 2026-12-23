@@ -1,4 +1,5 @@
 import { cameraInput } from "../lib/camera-input";
+import { observeSceneSize, sceneRender } from "../lib/scene-render";
 import { useEffect, useRef, useState } from "react";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import * as THREE from "three";
@@ -6,6 +7,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { roomSurface } from "../lib/room-surface";
 import { assetUrl, type Asset } from "../lib/types";
 import type { ReconstructedScene } from "../lib/reconstruction";
+import { reconstructionGeometry } from "../lib/reconstruction-geometry";
 
 type View = {
   camera: THREE.PerspectiveCamera;
@@ -16,36 +18,11 @@ type View = {
   fill: (enabled: boolean) => void;
 };
 
-function reconstructionTransform(data: ReconstructedScene) {
-  const axes = [0, 1, 2].map((axis) =>
-    data.positions.filter((_, i) => i % 3 === axis).sort((a, b) => a - b),
-  );
-  const low = axes.map((values) => values[Math.floor(values.length * 0.02)] ?? 0);
-  const high = axes.map((values) => values[Math.floor(values.length * 0.98)] ?? 1);
-  const center = new THREE.Vector3(
-    ...(low.map((v, i) => (v + high[i]) / 2) as [number, number, number]),
-  );
-  const extent = Math.max(...high.map((v, i) => v - low[i]), 0.01);
-  const scale = 10 / extent;
-  const up = new THREE.Vector3();
-  data.cameras.forEach((pose) =>
-    up.add(new THREE.Vector3(0, -1, 0).applyQuaternion(new THREE.Quaternion(...pose.rotation))),
-  );
-  if (up.lengthSq() < 0.0001) up.set(0, 1, 0);
-  const upright = new THREE.Quaternion().setFromUnitVectors(
-    up.normalize(),
-    new THREE.Vector3(0, 1, 0),
-  );
-  const transform = (point: THREE.Vector3) =>
-    point.sub(center).applyQuaternion(upright).multiplyScalar(scale);
-  return { upright, transform };
-}
-
-export function ReconstructedRoomScene({
+export default function ReconstructedRoomScene({
   data,
   photos,
 }: {
-  data: ReconstructedScene;
+  data?: ReconstructedScene;
   photos: Asset[];
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -53,10 +30,11 @@ export function ReconstructedRoomScene({
   const [filled, setFilled] = useState(false);
   const [fillError, setFillError] = useState(false);
   const sourceKeys = JSON.stringify(
-    data.cameras.map((c) => photos.find((p) => p.id === c.assetId)?.key),
+    data?.cameras.map((c) => photos.find((p) => p.id === c.assetId)?.key) ?? [],
   );
   const [error, setError] = useState("");
   useEffect(() => {
+    if (!data) return;
     const element = host.current!;
     let renderer: THREE.WebGLRenderer;
     try {
@@ -73,29 +51,9 @@ export function ReconstructedRoomScene({
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
     const controls = new OrbitControls(camera, renderer.domElement);
-    const render = () => renderer.render(scene, camera);
+    const { render, cancel } = sceneRender(() => renderer.render(scene, camera));
     controls.addEventListener("change", render);
-    const { upright, transform } = reconstructionTransform(data);
-    const positions: number[] = [],
-      colors: number[] = [];
-    const color = new THREE.Color();
-    for (let i = 0; i < data.positions.length; i += 3) {
-      const point = transform(
-        new THREE.Vector3(data.positions[i], data.positions[i + 1], data.positions[i + 2]),
-      );
-      if (point.length() > 60) continue;
-      positions.push(point.x, point.y, point.z);
-      color.setRGB(
-        data.colors[i] / 255,
-        data.colors[i + 1] / 255,
-        data.colors[i + 2] / 255,
-        THREE.SRGBColorSpace,
-      );
-      colors.push(color.r, color.g, color.b);
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    const { geometry, upright, transform } = reconstructionGeometry(data);
     const material = new THREE.PointsMaterial({
       vertexColors: true,
       size: data.kind === "dense" ? 3.5 * renderer.getPixelRatio() : 2.5,
@@ -231,9 +189,7 @@ export function ReconstructedRoomScene({
       controls.update();
       render();
     }
-    const resize = () => {
-      const { width, height } = element.getBoundingClientRect();
-      if (!width || !height) return;
+    const resize = (width: number, height: number) => {
       renderer.setSize(width, height);
       camera.up.set(0, 1, 0);
       fit(width / height);
@@ -244,16 +200,15 @@ export function ReconstructedRoomScene({
       setError("The 3D view was interrupted. Reload to restore your saved preview.");
     };
     renderer.domElement.addEventListener("webglcontextlost", lost);
-    const observer = new ResizeObserver(resize);
-    observer.observe(element);
     view.current = { camera, controls, render, fit, photo, fill };
-    resize();
+    const observer = observeSceneSize(element, resize, render);
     return () => {
       view.current = null;
       observer.disconnect();
       controls.removeEventListener("change", render);
       controls.dispose();
       clearSurface();
+      cancel();
       geometry.dispose();
       material.dispose();
       cameraGeometry.dispose();
@@ -265,8 +220,9 @@ export function ReconstructedRoomScene({
     };
   }, [data, sourceKeys]);
   useEffect(() => {
-    if (data.kind === "dense") view.current?.fill(filled);
+    if (data?.kind === "dense") view.current?.fill(filled);
   }, [filled, data, sourceKeys]);
+  if (!data) return null;
   const { zoom, keyboard } = cameraInput(() => view.current);
 
   return (

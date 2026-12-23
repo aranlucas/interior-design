@@ -1,10 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { requireUser, sameOrigin } from "../../lib/auth.server";
-import { rooms, mutateRooms, deleteRoom } from "../../lib/storage.server";
-import { handle } from "../../lib/http.server";
-import { updateRoom, deleteDesign, attachAsset, deleteAsset } from "../../lib/room-actions.server";
+import { rooms, createRoom, deleteRoom } from "../../lib/storage.server";
+import { changeOnly, handle } from "../../lib/http.server";
+import {
+  updateRoom,
+  deleteDesign,
+  attachAsset,
+  deleteAsset,
+  previewBytes,
+} from "../../lib/room-actions.server";
 import { roomInput, roomName, roomDelete, uuid } from "../../lib/validation";
-import type { Asset, Room } from "../../lib/types";
+import type { Asset } from "../../lib/types";
 import { cancelRoomReconstruction } from "../../lib/reconstruction.server";
 /** Lens metadata the browser read before compression stripped EXIF; ignored if implausible. */
 function focal35(value: FormDataEntryValue | null) {
@@ -25,25 +31,16 @@ export const Route = createFileRoute("/api/rooms")({
           sameOrigin(request);
           const u = await requireUser(request);
           const input = roomInput.parse(await request.json());
-          const room = await mutateRooms(u.sub, (all) => {
-            const room: Room = {
-              id: crypto.randomUUID(),
-              name:
-                input.name ||
-                roomName(
-                  input.type,
-                  all.map((r) => r.name),
-                ),
-              type: input.type,
-              notes: "",
-              style: "Warm minimalism",
-              assets: [],
-              designs: [],
-              createdAt: new Date().toISOString(),
-            };
-            all.unshift(room);
-            return room;
-          });
+          const room = createRoom(u.sub, (names) => ({
+            id: crypto.randomUUID(),
+            name: input.name || roomName(input.type, names),
+            type: input.type,
+            notes: "",
+            style: "Warm minimalism",
+            assets: [],
+            designs: [],
+            createdAt: new Date().toISOString(),
+          }));
           return Response.json(room);
         }),
       PATCH: ({ request }) =>
@@ -76,6 +73,8 @@ export const Route = createFileRoute("/api/rooms")({
             },
             new Uint8Array(await file.arrayBuffer()),
             file.type,
+            data.has("preview") ? await previewBytes(data.get("preview")) : undefined,
+            changeOnly(request),
           );
           return Response.json(room);
         }),
@@ -83,22 +82,29 @@ export const Route = createFileRoute("/api/rooms")({
         handle(async () => {
           sameOrigin(request);
           const u = await requireUser(request);
-          const room = await updateRoom(u.sub, await request.json());
-          return Response.json(room);
+          const params = new URL(request.url).searchParams;
+          const reply =
+            params.get("draftOnly") === "1"
+              ? "draft"
+              : params.get("changeOnly") === "1"
+                ? "change"
+                : "room";
+          return Response.json(await updateRoom(u.sub, await request.json(), reply));
         }),
       DELETE: ({ request }) =>
         handle(async () => {
           sameOrigin(request);
           const u = await requireUser(request);
           const { roomId, assetId, designId } = roomDelete.parse(await request.json());
-          if (designId) return Response.json(await deleteDesign(u.sub, roomId, designId));
+          if (designId)
+            return Response.json(await deleteDesign(u.sub, roomId, designId, changeOnly(request)));
           if (assetId === undefined) {
             cancelRoomReconstruction(u.sub, roomId);
             if (!(await deleteRoom(u.sub, roomId)))
               throw new Response("Room not found", { status: 404 });
             return Response.json({ deletedRoomId: roomId });
           }
-          const room = await deleteAsset(u.sub, roomId, assetId);
+          const room = await deleteAsset(u.sub, roomId, assetId, changeOnly(request));
           return Response.json(room);
         }),
     },

@@ -47,11 +47,23 @@ export function scenePhotoCamera(camera: AiRoomCamera, aspect: number) {
 
 export const productColors = ["#4f7cac", "#8a5a9e", "#3f8f7a", "#b0624b", "#6b6fc4"];
 
+// Edits clone the full plan. Compare its geometry only on committed edits, never
+// on pointer moves. All fields except the three adjustable pose values must match.
+function geometryKey(layout: AiRoomLayout) {
+  const fixed = (item: object) => ({ ...item, x: 0, z: 0, yawDegrees: 0 });
+  return JSON.stringify({
+    ...layout,
+    fixtures: layout.fixtures.map(fixed),
+    products: layout.products?.map(fixed),
+  });
+}
+
 export function createAiRoomGroup(
   layout: AiRoomLayout,
   showInferred: boolean,
   showFixtures: boolean,
 ) {
+  const key = geometryKey(layout);
   layout = toSceneLayout(layout);
   const group = new THREE.Group();
   const geometries: THREE.BufferGeometry[] = [],
@@ -390,6 +402,20 @@ export function createAiRoomGroup(
   return {
     group,
     ceiling,
+    updatePlacements(next: AiRoomLayout, inferred: boolean, fixtures: boolean) {
+      if (showInferred !== inferred || showFixtures !== fixtures || geometryKey(next) !== key)
+        return false;
+      const plan = toSceneLayout(next);
+      for (const object of group.children) {
+        const { collection, index } = object.userData;
+        if (collection !== "fixtures" && collection !== "products") continue;
+        const item = collection === "fixtures" ? plan.fixtures[index] : plan.products![index];
+        object.position.x = item.x;
+        object.position.z = item.z;
+        object.rotation.y = THREE.MathUtils.degToRad(item.yawDegrees);
+      }
+      return true;
+    },
     dispose: () => {
       geometries.forEach((geometry) => geometry.dispose());
       materials.forEach((material) => material.dispose());

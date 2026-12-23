@@ -4,8 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { importPhotoMatches } from "./colmap-matches.server";
+import type { PhotoMatches } from "./reconstruction";
 
-it("adds normalized manual coordinates and preserves automatic matches in either image order", () => {
+const points: PhotoMatches["points"] = Array.from({ length: 12 }, (_, i) => ({
+  a: [i / 20, 0.25],
+  b: [i / 20, 0.5],
+}));
+
+function withMatchDatabase(check: (path: string, db: DatabaseSync) => void) {
   const directory = mkdtempSync(join(tmpdir(), "roomform-matches-"));
   const path = join(directory, "features.db");
   const db = new DatabaseSync(path);
@@ -23,10 +29,19 @@ it("adds normalized manual coordinates and preserves automatic matches in either
     const pairId = 2147483647 + 2;
     db.prepare("INSERT INTO matches VALUES(?,1,?)").run(pairId, Buffer.alloc(8));
     db.prepare("INSERT INTO two_view_geometries VALUES(?)").run(pairId);
+    check(path, db);
+  } finally {
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+it("adds normalized manual coordinates and preserves automatic matches in either image order", () => {
+  withMatchDatabase((path, db) => {
     const { text, imageIds } = importPhotoMatches(path, {
       aId: "a",
       bId: "b",
-      points: Array.from({ length: 12 }, (_, i) => ({ a: [i / 20, 0.25], b: [i / 20, 0.5] })),
+      points,
     });
     expect(text).toContain("a.jpeg b.jpeg\n0 0\n1 1");
     expect(text).toContain("12 12");
@@ -37,8 +52,25 @@ it("adds normalized manual coordinates and preserves automatic matches in either
     expect(data.readFloatLE(24 + 4)).toBe(150);
     expect(data.readFloatLE(48)).toBe(40);
     expect(db.prepare("SELECT COUNT(*) AS n FROM two_view_geometries").get()!.n).toBe(0);
-  } finally {
-    db.close();
-    rmSync(directory, { recursive: true, force: true });
-  }
+  });
+});
+
+it("keeps the original features if the second matching photo is missing", () => {
+  withMatchDatabase((path, db) => {
+    expect(() =>
+      importPhotoMatches(path, {
+        aId: "a",
+        bId: "missing",
+        points,
+      }),
+    ).toThrow(/photo is missing/);
+    const keypoints = db
+      .prepare("SELECT rows, length(data) AS bytes FROM keypoints WHERE image_id=2")
+      .get();
+    const descriptors = db
+      .prepare("SELECT rows, length(data) AS bytes FROM descriptors WHERE image_id=2")
+      .get();
+    expect(keypoints).toEqual({ rows: 1, bytes: 24 });
+    expect(descriptors).toEqual({ rows: 1, bytes: 128 });
+  });
 });

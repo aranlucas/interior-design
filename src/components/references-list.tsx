@@ -1,5 +1,5 @@
 import { Check, ExternalLink, Plus, Trash2 } from "lucide-react";
-import { assetUrl } from "../lib/types";
+import { Thumbnail } from "./thumbnail";
 import type { StudioState } from "../hooks/use-studio";
 export function ReferencesList({ state }: { state: StudioState }) {
   const { refs, selected, setSelected, locked, setModal, setSizeAsset, deleteAsset } = state;
@@ -34,7 +34,7 @@ export function ReferencesList({ state }: { state: StudioState }) {
                     setSelected((p) => (on ? p.filter((x) => x !== a.id) : [...p, a.id]))
                   }
                 >
-                  <img src={assetUrl(a.key)} alt="" loading="lazy" decoding="async" />
+                  <Thumbnail roomId={state.roomId} item={a} />
                   <span className="check">{on && <Check size={11} strokeWidth={3} />}</span>
                 </button>
                 <div className="ref-text">

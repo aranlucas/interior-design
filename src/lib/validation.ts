@@ -1,4 +1,5 @@
-import { imageSettings } from "./image-settings";
+import { qualityOptions, sizeOptions } from "./image-settings";
+import { designModes, peopleOptions, lightingOptions, orientations } from "./design-options";
 import { z } from "zod";
 import { roomModelInput } from "./room-model";
 import { roomGuideInput } from "./room-guide";
@@ -12,25 +13,10 @@ export function roomName(type: string, taken: string[]) {
   for (let n = 2; existing.has(name); n++) name = `${type} ${n}`;
   return name;
 }
-export const designModes = ["redesign", "stage", "paint", "empty", "sketch", "freestyle"] as const;
-export const peopleOptions = [
-  "none",
-  "man",
-  "woman",
-  "couple",
-  "family",
-  "friends",
-  "dog",
-  "cat",
-] as const;
-export const lightingOptions = [
-  "natural",
-  "daylight",
-  "golden hour",
-  "evening",
-  "cozy lamps",
-] as const;
-export const orientations = ["landscape", "portrait", "square"] as const;
+const imageSettings = z.object({
+  quality: z.enum(qualityOptions.map((option) => option.value)),
+  size: z.enum(sizeOptions.map((option) => option.value)),
+});
 export const designInput = z.object({
   roomId: z.uuid(),
   baseId: z.uuid().optional(),
@@ -77,3 +63,27 @@ export const roomDelete = z
     designId: uuid.optional(),
   })
   .refine((value) => !(value.assetId && value.designId), "Choose one item to delete.");
+
+const coordinate = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]);
+export const photoMatchesInput = z
+  .object({
+    aId: z.uuid(),
+    bId: z.uuid(),
+    points: z
+      .array(z.object({ a: coordinate, b: coordinate }))
+      .min(12)
+      .max(64),
+  })
+  .refine((value) => value.aId !== value.bId, "Choose two different photos.")
+  .refine(
+    (value) =>
+      (["a", "b"] as const).every(
+        (side) => new Set(value.points.map((p) => p[side].join(":"))).size === value.points.length,
+      ),
+    "Mark different details for each match.",
+  );
+export const reconstructionInput = z.object({
+  roomId: z.uuid(),
+  mode: z.enum(["classical", "ai-layout", "modal"]).default("classical"),
+  matches: photoMatchesInput.optional(),
+});

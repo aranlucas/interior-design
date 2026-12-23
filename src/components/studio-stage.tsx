@@ -12,11 +12,12 @@ import {
 } from "lucide-react";
 import { assetUrl } from "../lib/types";
 import { stepPhoto } from "../lib/photo-nav";
-import { modes } from "../lib/studio-client";
+import { modes, type View } from "../lib/studio-client";
 import { Filmstrips } from "./filmstrips";
 import { DesignEditor } from "./design-editor";
 import { CompareVideo } from "./compare-video";
 import type { StudioState } from "../hooks/use-studio";
+import { useReconstruction } from "../hooks/use-reconstruction";
 const RoomPreview = lazy(() => import("./room-preview"));
 /** Fetch the stored prompt only when opened; it is too large to keep in room data. */
 function DesignPrompt({ promptKey }: { promptKey: string }) {
@@ -71,11 +72,19 @@ export function StudioStage({ state }: { state: StudioState }) {
   const room = state.room!;
   const [editing, setEditing] = useState(false);
   const [video, setVideo] = useState(false);
+  const [roomOpened, setRoomOpened] = useState(false);
   const comparisonKey = design?.guide?.key || before?.key;
   usePhotoShortcuts(state, editing || video);
   return (
     <section className="stage">
-      <StageTabs state={state} comparisonKey={comparisonKey} />
+      <StageTabs
+        state={state}
+        comparisonKey={comparisonKey}
+        onSelect={(view) => {
+          if (view === "room") setRoomOpened(true);
+          state.setView(view);
+        }}
+      />
       <div
         className={`canvas${shown === "room" && photos.length ? " room-canvas" : ""}${dragging ? " dragging" : ""}`}
         onDragOver={(e) => {
@@ -85,18 +94,10 @@ export function StudioStage({ state }: { state: StudioState }) {
         onDragLeave={() => setDragging(false)}
         onDrop={drop}
       >
-        {photos.length > 0 && (
+        {/* Keep unsaved layout edits and the camera when switching away after first use. */}
+        {roomOpened && photos.length > 0 && (
           <div hidden={shown !== "room"} style={{ width: "100%" }}>
-            <Suspense
-              fallback={
-                <div className="dropzone" role="status">
-                  <LoaderCircle className="spin" size={22} />
-                  Loading 3D room…
-                </div>
-              }
-            >
-              <RoomPreview key={room.id} state={state} />
-            </Suspense>
+            <RoomPanel state={state} />
           </div>
         )}
         <StageImage state={state} comparisonKey={comparisonKey} />
@@ -141,6 +142,23 @@ export function StudioStage({ state }: { state: StudioState }) {
   );
 }
 
+// Start the room queries on the first 3D click, alongside the controls bundle.
+function RoomPanel({ state }: { state: StudioState }) {
+  const reconstruction = useReconstruction(state);
+  return (
+    <Suspense
+      fallback={
+        <div className="dropzone" role="status">
+          <LoaderCircle className="spin" size={22} />
+          Loading 3D room…
+        </div>
+      }
+    >
+      <RoomPreview state={state} reconstruction={reconstruction} />
+    </Suspense>
+  );
+}
+
 function usePhotoShortcuts(state: StudioState, dialogOpen: boolean) {
   const { shown, modal, sizeAsset, locked, photos, base, setBaseId, setDesignId, setView } = state;
   useEffect(() => {
@@ -170,8 +188,16 @@ function usePhotoShortcuts(state: StudioState, dialogOpen: boolean) {
   }, [photos, base, modal, sizeAsset, locked, shown, dialogOpen, setBaseId, setDesignId, setView]);
 }
 
-function StageTabs({ state, comparisonKey }: { state: StudioState; comparisonKey?: string }) {
-  const { photos, room, design, shown, setView } = state;
+function StageTabs({
+  state,
+  comparisonKey,
+  onSelect,
+}: {
+  state: StudioState;
+  comparisonKey?: string;
+  onSelect: (view: View) => void;
+}) {
+  const { photos, room, design, shown } = state;
   if (!room) return null;
   return (
     <div className="stage-bar">
@@ -183,7 +209,7 @@ function StageTabs({ state, comparisonKey }: { state: StudioState; comparisonKey
                 key={v}
                 aria-pressed={shown === v}
                 disabled={v === "compare" && !comparisonKey}
-                onClick={() => setView(v)}
+                onClick={() => onSelect(v)}
               >
                 {v === "photo"
                   ? "Photo"
@@ -250,7 +276,11 @@ function DesignDetails({ active }: Pick<StudioState, "active">) {
               <summary>3D guide and source evidence</summary>
               <div>
                 <a href={assetUrl(active.guide.key)} target="_blank" rel="noreferrer">
-                  <img src={assetUrl(active.guide.key)} alt="Saved 3D camera guide" />
+                  <img
+                    src={assetUrl(active.guide.key)}
+                    alt="Saved 3D camera guide"
+                    loading="lazy"
+                  />
                 </a>
                 <p>
                   Guided by AI layout {active.guide.resultId}. Geometry and unseen areas are
@@ -373,7 +403,8 @@ function DesignActions({
 }
 
 function StageImage({ state, comparisonKey }: { state: StudioState; comparisonKey?: string }) {
-  const { shown, photos, design, split, setSplit, active, base, locked, input } = state;
+  const { shown, photos, design, active, base, locked, input } = state;
+  const [split, setSplit] = useState(50);
   if (shown === "room" && photos.length) return null;
   if (shown === "compare" && design && comparisonKey)
     return (
@@ -403,8 +434,8 @@ function StageImage({ state, comparisonKey }: { state: StudioState; comparisonKe
         <span className="tag right">After</span>
       </>
     );
-  if (active) return <img src={assetUrl(active.key)} alt="Design" />;
-  if (base) return <img src={assetUrl(base.key)} alt={base.name} />;
+  if (active) return <img src={assetUrl(active.key)} alt="Design" fetchPriority="high" />;
+  if (base) return <img src={assetUrl(base.key)} alt={base.name} fetchPriority="high" />;
   return (
     <div className="dropzone">
       <ImagePlus size={28} strokeWidth={1.5} />

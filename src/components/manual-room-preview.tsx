@@ -2,8 +2,8 @@ import { useState, type FormEvent } from "react";
 import { ChevronDown, LoaderCircle } from "lucide-react";
 import type { StudioState } from "../hooks/use-studio";
 import { roomModel, roomModelInput, roomSurfaces } from "../lib/room-model";
-import { api, json } from "../lib/studio-client";
-import type { Room, RoomModel } from "../lib/types";
+import { api, json, studioUrls } from "../lib/studio-client";
+import type { RoomFields, RoomModel } from "../lib/types";
 import { RoomScene } from "./room-scene";
 
 export default function ManualRoomPreview({ state }: { state: StudioState }) {
@@ -34,7 +34,7 @@ export default function ManualRoomPreview({ state }: { state: StudioState }) {
     setSaving(true);
     try {
       await state.run(async () => {
-        const result = await api<Room>("/api/rooms", {
+        const result = await api<RoomFields>(studioUrls.roomChanges, {
           ...json({ roomId: room.id, model }),
           method: "PUT",
         });

@@ -22,22 +22,20 @@ describe("private studio", () => {
     await s.save(a + "photo.png", new Uint8Array([1, 2, 3]), "image/png");
     expect(await s.load(b + "photo.png")).toBeNull();
     expect(Array.from((await s.load(a + "photo.png"))!)).toEqual([1, 2, 3]);
-    await s.mutateRooms("a", (all) => {
-      all.push({
-        id: crypto.randomUUID(),
-        name: "Room",
-        type: "Living",
-        notes: "",
-        style: "Japandi",
-        assets: [],
-        designs: [],
-        createdAt: new Date().toISOString(),
-      });
-    });
+    const created = s.createRoom("a", () => ({
+      id: crypto.randomUUID(),
+      name: "Room",
+      type: "Living",
+      notes: "",
+      style: "Japandi",
+      assets: [],
+      designs: [],
+      createdAt: new Date().toISOString(),
+    }));
     expect(await s.rooms("b")).toEqual([]);
     await expect(
-      s.mutateRooms("a", (all) => {
-        all[0].name = "Wrong";
+      s.mutateRoom("a", created.id, ({ room }) => {
+        room.name = "Wrong";
         throw new Error("abort");
       }),
     ).rejects.toThrow("abort");

@@ -4,6 +4,8 @@ export type Asset = {
   id: string;
   name: string;
   key: string;
+  /** Small JPEG for the photo strip and reference picker. */
+  previewKey?: string;
   kind: "room" | "product" | "inspiration";
   url?: string;
   notes?: string;
@@ -19,9 +21,9 @@ export type Design = {
   createdAt: string;
   baseId: string;
   plan?: string;
-  /** Blob holding the full instruction text sent to the image model (kept out of rooms.json). */
+  /** Blob holding the full instruction text sent to the image model (stored separately from design metadata). */
   promptKey?: string;
-  /** Small WebP preview for filmstrips; the PNG at `key` stays the full-resolution original. */
+  /** Small JPEG preview for filmstrips; the PNG at `key` stays the full-resolution original. */
   previewKey?: string;
   mode?: string;
   starred?: boolean;
@@ -91,7 +93,10 @@ export type Room = {
   reconstruction?: ReconstructionJob;
   createdAt: string;
 };
+/** Room fields returned by edits that do not change the design history. */
+export type RoomFields = Omit<Room, "designs">;
 export type RoomSummary = Pick<Room, "id" | "name" | "type" | "createdAt">;
+export type DesignChange = { designId: string; starred: boolean } | { deletedDesignId: string };
 export type User = { sub: string; name: string; email?: string };
 export const assetUrl = (key: string) => `/api/media?key=${encodeURIComponent(key)}`;
 
