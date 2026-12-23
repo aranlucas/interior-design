@@ -7,7 +7,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { surfaceProjector } from "../lib/surface-projector";
 import { roomTexture } from "../lib/room-texture";
 import type { Asset } from "../lib/types";
-import type { ReconstructedScene } from "../lib/reconstruction";
+import type { ViewerScene } from "../lib/dense-preview";
 import { reconstructionGeometry } from "../lib/reconstruction-geometry";
 
 type View = {
@@ -23,7 +23,7 @@ export default function ReconstructedRoomScene({
   data,
   photos,
 }: {
-  data?: ReconstructedScene;
+  data?: ViewerScene;
   photos: Asset[];
 }) {
   const host = useRef<HTMLDivElement>(null);

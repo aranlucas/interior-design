@@ -3,7 +3,12 @@ import type { StudioState } from "./use-studio";
 import type { ReconstructionJob, RoomFields } from "../lib/types";
 import type { PhotoMatches, ReconstructedScene } from "../lib/reconstruction";
 import type { AiRoomLayout } from "../lib/ai-room-layout";
-import { pointFormat, pointContentType, unpackPoints } from "../lib/dense-preview";
+import {
+  pointFormat,
+  pointContentType,
+  decodeViewerPoints,
+  type ViewerScene,
+} from "../lib/dense-preview";
 import { api, request, json, studioUrls } from "../lib/studio-client";
 
 export function useReconstruction(state: StudioState) {
@@ -30,14 +35,14 @@ export function useReconstruction(state: StudioState) {
   const scene = useQuery({
     queryKey: ["reconstruction-result", room.id, result?.id],
     enabled: visible && !!result,
-    queryFn: async ({ signal }): Promise<ReconstructedScene> => {
+    queryFn: async ({ signal }): Promise<ViewerScene> => {
       const url = `/api/reconstruct?roomId=${room.id}&resultId=${result!.id}`;
       const response = await request(
         result?.kind === "dense" ? url + "&format=" + pointFormat : url,
         { signal },
       );
       if (response.headers.get("Content-Type")?.split(";")[0] === pointContentType)
-        return unpackPoints(new Uint8Array(await response.arrayBuffer()));
+        return decodeViewerPoints(new Uint8Array(await response.arrayBuffer()));
       return response.json();
     },
     staleTime: Infinity,
