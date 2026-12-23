@@ -13,7 +13,7 @@ export async function readStudio(request: Request) {
       authConfigured: !!ENV.AUTH_CLIENT_ID,
       generationConfigured: !!aiConnection().apiKey,
       ...(aiConnection().routed ? { viaZeroRouter: true } : {}),
-      imageModel: ENV.OPENAI_IMAGE_MODEL || defaultImageModel,
+      imageModel: defaultImageModel,
     },
     rooms: identity ? (await rooms(identity.sub)).map(roomSummary) : [],
   };

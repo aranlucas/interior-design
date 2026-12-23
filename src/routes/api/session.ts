@@ -16,7 +16,7 @@ export const Route = createFileRoute("/api/session")({
               authConfigured: !!ENV.AUTH_CLIENT_ID,
               generationConfigured: !!aiConnection().apiKey,
               ...(aiConnection().routed ? { viaZeroRouter: true } : {}),
-              imageModel: ENV.OPENAI_IMAGE_MODEL || defaultImageModel,
+              imageModel: defaultImageModel,
             },
             { headers: { "Cache-Control": "no-store" } },
           ),

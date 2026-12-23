@@ -1,7 +1,7 @@
 /**
  * Opt-in image-quality evaluation. Makes real, paid OpenAI calls; never runs in CI.
  *
- *   OPENAI_API_KEY=… ROOMFORM_EVAL_CASES=/abs/cases.json ROOMFORM_EVAL_OUT=/abs/out \
+ *   ROOMFORM_EVAL_CASES=/abs/cases.json ROOMFORM_EVAL_OUT=/abs/out \
  *   ROOMFORM_EVAL_LABEL=$(git rev-parse --short HEAD) npx vitest run src/lib/generation-eval.integration.test.ts
  *
  * cases.json: [{ "name", "roomType", "mode", "notes", "style", "measurements"?, "photos": [abs paths,
@@ -14,7 +14,8 @@ import { expect, it } from "vitest";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { createOpenAI } from "@ai-sdk/openai";
+import { vi } from "vitest";
+import { defaultImageModel } from "./image-settings";
 import { generateImage, generateText, Output } from "ai";
 import { buildPrompt } from "./generation-prompts";
 import { designInput } from "./validation";
@@ -49,7 +50,7 @@ const score = z.object({
   problems: z.array(z.string()).max(8),
 });
 
-it.skipIf(!process.env.ROOMFORM_EVAL_CASES || !process.env.OPENAI_API_KEY)(
+it.skipIf(!process.env.ROOMFORM_EVAL_CASES)(
   "scores generated designs against their inputs",
   { timeout: 60 * 60_000 },
   async () => {
@@ -61,7 +62,11 @@ it.skipIf(!process.env.ROOMFORM_EVAL_CASES || !process.env.OPENAI_API_KEY)(
       process.env.ROOMFORM_EVAL_LABEL || "run",
     );
     await mkdir(out, { recursive: true });
-    const provider = createOpenAI({ apiKey: process.env.OPENAI_API_KEY });
+    vi.doUnmock("./ai-config.server");
+    const { aiProvider, aiConnection, requestModel, layoutModel } =
+      await import("./ai-provider.server");
+    if (!aiConnection().apiKey) throw new Error("Configure Roomform ai.json before evaluation");
+    const provider = aiProvider();
     const summary: Record<string, z.infer<typeof score>> = {};
     for (const c of cases) {
       const photos = await Promise.all(c.photos.map((p) => readFile(p)));
@@ -77,7 +82,7 @@ it.skipIf(!process.env.ROOMFORM_EVAL_CASES || !process.env.OPENAI_API_KEY)(
       });
       const prompt = buildPrompt(c.roomType, input, c.references, photos.length);
       const { image } = await generateImage({
-        model: provider.image(process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.6-sunburst"),
+        model: provider.image(requestModel(defaultImageModel)),
         prompt: { text: prompt, images: [...photos, ...refs] },
         size: outputSize(photos[0]),
         providerOptions: {
@@ -87,7 +92,7 @@ it.skipIf(!process.env.ROOMFORM_EVAL_CASES || !process.env.OPENAI_API_KEY)(
       });
       const result = Buffer.from(image.base64, "base64");
       const { output } = await generateText({
-        model: provider(process.env.ROOMFORM_EVAL_JUDGE_MODEL || "gpt-6.1-sol"),
+        model: provider(requestModel(layoutModel)),
         output: Output.object({ schema: score }),
         instructions:
           "You grade an AI interior visualization. Image 1 is the original room photo, then any other room photos, then reference images in order, and the LAST image is the generated result. Score 1 (fails) to 5 (excellent) for each criterion, judging only what is visible. List concrete problems.",

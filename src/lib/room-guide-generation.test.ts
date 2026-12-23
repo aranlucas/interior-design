@@ -1,3 +1,4 @@
+import { aiConfig } from "./ai-config.server";
 import { buildPrompt } from "./generation-prompts";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -16,7 +17,7 @@ const output = Buffer.from(
 const jpeg = new Uint8Array([255, 216, 255, 192, 0, 8, 8, 4, 0, 6, 0, 0, 255, 217]);
 beforeAll(() => {
   process.env.DATA_DIR = directory;
-  process.env.OPENAI_API_KEY = "test-key";
+  vi.mocked(aiConfig).mockReturnValue({ openaiApiKey: "test-key" });
 });
 afterEach(() => vi.restoreAllMocks());
 afterAll(() => rmSync(directory, { recursive: true, force: true }));

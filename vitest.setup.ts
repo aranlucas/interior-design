@@ -13,3 +13,8 @@ vi.mock("varlock/env", () => ({
     },
   ),
 }));
+
+vi.mock("./src/lib/ai-config.server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./src/lib/ai-config.server")>()),
+  aiConfig: vi.fn(),
+}));

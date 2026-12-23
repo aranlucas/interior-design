@@ -118,7 +118,7 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
   const input = designInput.parse(raw);
   const u = { sub: owner };
   const settings = input.imageSettings ?? defaultImageSettings;
-  const model = ENV.OPENAI_IMAGE_MODEL || defaultImageModel;
+  const model = defaultImageModel;
   if (!aiConnection().apiKey)
     throw new Error("Configure an AI provider on the server to generate a design.");
   const all = await rooms(u.sub);
@@ -332,7 +332,7 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
 export async function startFinalRender(owner: string, input: { roomId: string; designId: string }) {
   if (!aiConnection().apiKey)
     throw new Error("Configure an AI provider on the server to render a design.");
-  const model = ENV.OPENAI_IMAGE_MODEL || defaultImageModel;
+  const model = defaultImageModel;
   const room = (await rooms(owner)).find((r) => r.id === input.roomId);
   if (!room) throw new Response("Room not found", { status: 404 });
   const source = room.designs.find((d) => d.id === input.designId);
@@ -461,7 +461,7 @@ export async function startEditGeneration(
     owner,
     job.id,
     async () => {
-      const model = ENV.OPENAI_IMAGE_MODEL || defaultImageModel;
+      const model = defaultImageModel;
       // Keep the source's detail level so the edit does not degrade the rest of the image.
       const quality =
         source.generation?.quality ?? room.imageSettings?.quality ?? defaultImageSettings.quality;

@@ -1,3 +1,4 @@
+import { aiConfig } from "./ai-config.server";
 import { afterEach, expect, it, vi } from "vitest";
 import { analyzeLayout } from "./layout.server";
 import { nonStrictObjects } from "./strict-schema.test-helper";
@@ -11,11 +12,12 @@ afterEach(() => {
 it.each(["image/png", undefined])(
   "sends the room photo without deprecated content warnings (mediaType: %s)",
   async (mediaType) => {
-    vi.stubEnv("OPENAI_API_KEY", "transport-test-key");
+    vi.mocked(aiConfig).mockReturnValue({ openaiApiKey: "transport-test-key" });
     const warnings = vi.fn();
     vi.stubGlobal("AI_SDK_LOG_WARNINGS", warnings);
     let requestBody:
       | {
+          model: string;
           messages: { content: unknown }[];
           response_format?: { json_schema?: { schema: unknown } };
         }
@@ -53,6 +55,7 @@ it.each(["image/png", undefined])(
     });
 
     expect(result).toBe("Estimated room geometry: 4 m wide.");
+    expect(requestBody?.model).toBe("gpt-6.3-astra");
     expect(requestBody?.response_format?.json_schema?.schema).toBeDefined();
     expect(nonStrictObjects(requestBody?.response_format?.json_schema?.schema)).toEqual([]);
     expect(requestBody?.messages[1].content).toContainEqual({

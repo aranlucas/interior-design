@@ -1,3 +1,4 @@
+import { aiConfig } from "./ai-config.server";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +21,7 @@ import type { ReconstructedScene } from "./reconstruction";
 const directory = mkdtempSync(join(tmpdir(), "roomform-reconstruction-jobs-"));
 beforeAll(() => {
   process.env.DATA_DIR = directory;
-  delete process.env.OPENAI_API_KEY;
+  vi.mocked(aiConfig).mockReturnValue(undefined);
 });
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 async function fixture(owner: string) {
@@ -120,7 +121,7 @@ it("runs AI only when requested, stores its provenance, and preserves the last r
   await expect(
     startReconstruction(owner, { roomId: room.id, mode: "ai-layout" }),
   ).rejects.toMatchObject({ status: 503 });
-  process.env.OPENAI_API_KEY = "test";
+  vi.mocked(aiConfig).mockReturnValue({ openaiApiKey: "test" });
   const scene: ReconstructedScene = {
     version: 1,
     kind: "ai-layout",
@@ -151,5 +152,5 @@ it("runs AI only when requested, stores its provenance, and preserves the last r
   );
   expect((await rooms(owner))[0].reconstruction?.result).toEqual(result);
   expect(await load(result.key)).not.toBeNull();
-  delete process.env.OPENAI_API_KEY;
+  vi.mocked(aiConfig).mockReturnValue(undefined);
 });

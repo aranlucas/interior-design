@@ -1,3 +1,4 @@
+import { aiConfig } from "./ai-config.server";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,7 +24,7 @@ import {
 const directory = mkdtempSync(join(tmpdir(), "roomform-memory-"));
 beforeAll(() => {
   vi.stubEnv("DATA_DIR", directory);
-  vi.stubEnv("OPENAI_API_KEY", "test");
+  vi.mocked(aiConfig).mockReturnValue({ openaiApiKey: "test" });
 });
 afterEach(() => vi.clearAllMocks());
 afterAll(() => {
