@@ -1,5 +1,5 @@
 import { ENV } from "varlock/env";
-import { ModalClient } from "modal";
+import { ModalClient, RemoteError } from "modal";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -121,9 +121,24 @@ export async function runModal({
       "Modal reconstruction failed",
       error instanceof Error ? error.name : "UnknownError",
     );
-    throw new Error(
-      "Modal could not build the room. Check the server’s Modal credentials and deployment, and try photos with more overlap.",
-    );
+    // Match only known failures from scripts/gpu/dense.py. Remote exceptions can
+    // contain private server details and must never be shown verbatim.
+    if (error instanceof RemoteError) {
+      if (
+        error.message.includes("Could not align the photos.") ||
+        error.message.includes("Dense reconstruction needs at least three aligned views.")
+      ) {
+        throw new Error(
+          "Modal could not align at least three photos. Try views taken a step apart, keeping the same details visible in each. If you can’t take more photos, use AI-assisted layout.",
+        );
+      }
+      if (error.message.includes("No consistent depth estimates across the photos.")) {
+        throw new Error(
+          "The photos aligned, but Modal could not estimate depth. Move sideways between shots while keeping the same details in view.",
+        );
+      }
+    }
+    throw new Error("Modal could not finish the build. Try again or contact the server operator.");
   } finally {
     client.close();
   }

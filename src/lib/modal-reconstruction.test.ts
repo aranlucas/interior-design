@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { RemoteError } from "modal";
 import { densePreview, runModal } from "./modal-reconstruction.server";
 
 const { cancel, get, spawn } = vi.hoisted(() => {
@@ -7,7 +8,8 @@ const { cancel, get, spawn } = vi.hoisted(() => {
   const spawn = vi.fn(async () => ({ cancel, get }));
   return { cancel, get, spawn };
 });
-vi.mock("modal", () => ({
+vi.mock("modal", async (importOriginal) => ({
+  RemoteError: (await importOriginal<typeof import("modal")>()).RemoteError,
   ModalClient: class {
     functions = { fromName: async () => ({ spawn }) };
     close() {}
@@ -55,16 +57,42 @@ it("rejects truncated downloads and cameras outside the source batch", () => {
     "Invalid photo indices",
   );
 });
-it("cancels the remote GPU call even when its result has not arrived", async () => {
-  const controller = new AbortController();
-  const pending = runModal({
+function build(signal = new AbortController().signal) {
+  return runModal({
     photos: ids.map((id) => ({ id, name: id, key: id + ".jpeg", kind: "room" })),
-    signal: controller.signal,
+    signal,
     loadPhoto: async () => new Uint8Array([1]),
     progress: async () => {},
   });
+}
+
+it("cancels the remote GPU call even when its result has not arrived", async () => {
+  const controller = new AbortController();
+  const pending = build(controller.signal);
   await vi.waitFor(() => expect(get).toHaveBeenCalled());
   controller.abort();
   await expect(pending).rejects.toThrow();
   expect(cancel).toHaveBeenCalledWith({ terminateContainers: true });
+});
+
+it.each([
+  [
+    "Could not align the photos. Try closer overlapping angles.",
+    /could not align at least three photos/i,
+  ],
+  [
+    "Dense reconstruction needs at least three aligned views.",
+    /could not align at least three photos/i,
+  ],
+  ["No consistent depth estimates across the photos.", /could not estimate depth/i],
+])("gives capture advice for the worker failure %s", async (message, advice) => {
+  get.mockRejectedValueOnce(new RemoteError(`Remote error: ValueError('${message}')`));
+  await expect(build()).rejects.toThrow(advice);
+});
+
+it("keeps unknown worker details out of the user-facing error", async () => {
+  get.mockRejectedValueOnce(new RemoteError("Remote error: RuntimeError('private details')"));
+  await expect(build()).rejects.toMatchObject({
+    message: expect.not.stringContaining("private details"),
+  });
 });
