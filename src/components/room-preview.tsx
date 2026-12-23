@@ -192,7 +192,8 @@ function BuildControls({
       {mode === "ai-layout" && (
         <p className="room-help">
           AI analyzes up to eight room photos to estimate walls, openings, and fixtures. Your photos
-          are sent to OpenAI. Proportions and unseen structure are inferred.
+          are sent to OpenAI{state.session?.viaZeroRouter ? " through ZeroRouter" : ""}. Proportions
+          and unseen structure are inferred.
         </p>
       )}
       <BuildActions
@@ -268,7 +269,11 @@ function BuildStatus({
       <ReconstructionWarnings result={result} outdated={outdated} />
       {job?.status === "failed" && (
         <p className="room-build-error" role="alert">
-          {job.error}
+          {job.mode === "ai-layout" &&
+          job.error?.includes("Invalid schema") &&
+          job.error.includes("Missing 'material'")
+            ? "An earlier AI layout request was rejected because its material fields were incomplete. Build the AI room layout again to use the current format."
+            : job.error}
         </p>
       )}
       {job?.status === "cancelled" && (

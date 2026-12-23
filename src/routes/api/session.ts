@@ -1,3 +1,4 @@
+import { aiConnection } from "../../lib/ai-provider.server";
 import { ENV } from "varlock/env";
 import { createFileRoute } from "@tanstack/react-router";
 import { user, devBypass } from "../../lib/auth.server";
@@ -13,7 +14,8 @@ export const Route = createFileRoute("/api/session")({
               user: await user(request),
               local: devBypass(),
               authConfigured: !!ENV.AUTH_CLIENT_ID,
-              generationConfigured: !!ENV.OPENAI_API_KEY,
+              generationConfigured: !!aiConnection().apiKey,
+              ...(aiConnection().routed ? { viaZeroRouter: true } : {}),
               imageModel: ENV.OPENAI_IMAGE_MODEL || defaultImageModel,
             },
             { headers: { "Cache-Control": "no-store" } },

@@ -13,7 +13,14 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
-it("sends Max quality and 4K PNG through the installed SDK's actual image edit transport", async () => {
+it.each([
+  ["https://api.openai.com/v1/images/edits", "test-key", "gpt-image-2.6-sunburst"],
+  ["https://router.example/v1/images/edits", "gateway-key", "@openai/gpt-image-2.6-sunburst"],
+])("sends Max quality and 4K PNG through %s", async (endpoint, keyValue, model) => {
+  if (keyValue === "gateway-key") {
+    vi.stubEnv("ZEROROUTER_BASE_URL", "https://router.example/v1");
+    vi.stubEnv("ZEROROUTER_API_KEY", keyValue);
+  }
   vi.stubEnv("DATA_DIR", directory);
   vi.stubEnv("OPENAI_API_KEY", "test-key");
   const owner = "image-transport";
@@ -37,7 +44,8 @@ it("sends Max quality and 4K PNG through the installed SDK's actual image edit t
   ]);
   let sent: FormData | undefined;
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
-    expect(String(url)).toBe("https://api.openai.com/v1/images/edits");
+    expect(String(url)).toBe(endpoint);
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer " + keyValue);
     sent = init?.body as FormData;
     return Response.json({
       created: 1,
@@ -55,7 +63,7 @@ it("sends Max quality and 4K PNG through the installed SDK's actual image edit t
   });
   await vi.waitFor(() => expect(storage.getJob(owner, jobId)?.status).toBe("succeeded"));
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(sent?.get("model")).toBe("gpt-image-2.6-sunburst");
+  expect(sent?.get("model")).toBe(model);
   expect(sent?.get("quality")).toBe("max");
   expect(sent?.get("size")).toBe("3840x2160");
   expect(sent?.get("output_format")).toBe("png");
