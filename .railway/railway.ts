@@ -20,6 +20,9 @@ export default defineRailway(() => {
       builder: "RAILPACK",
       watchPatterns: [
         "**",
+        "!/.github/",
+        "/.github/**",
+        "!/.github/workflows/",
         "!/.github/workflows/**",
         "!/.github/dependabot.yml",
         "!/.github/dependabot.yaml",
