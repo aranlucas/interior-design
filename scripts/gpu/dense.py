@@ -69,8 +69,11 @@ def match_wide_views(images, database):
         torch.inference_mode(),
     ):
         ids = {im.name: im.image_id for im in db.read_all_images()}
+        # Each view participates in several pairs. Reuse its features for
+        # this batch of at most six photos, then release them with the job.
+        encoded = [matcher.extract_features(view) for view in views]
         for i, j in combinations(range(len(paths)), 2):
-            result = matcher({"image0": views[i], "image1": views[j]})
+            result = matcher({"features0": encoded[i], "features1": encoded[j]})
             keep = result["confidence"] > 0.25
             if keep.sum() < 15:
                 continue
@@ -104,6 +107,7 @@ def match_wide_views(images, database):
 
 def wide_view_cloud(model, images):
     """Plane-sweep stereo for shared pinhole cameras with limited triple overlap."""
+    from concurrent.futures import ThreadPoolExecutor
     from itertools import combinations
     from typing import NamedTuple
 
@@ -166,6 +170,22 @@ def wide_view_cloud(model, images):
     def mean(values):
         return cv2.boxFilter(values, -1, (9, 9))
 
+    def sweep_area(rays, shift, planes):
+        # A ray's homogeneous coordinates are linear in inverse depth.
+        # Reject pixels outside the same edge at both ends of the sweep.
+        low, high = rays + shift * planes[0], rays + shift * planes[-1]
+        possible = (low[:, :, 2] > 0) | (high[:, :, 2] > 0)
+        for axis, extent in enumerate((width, height)):
+            possible &= (low[:, :, axis] >= 0) | (high[:, :, axis] >= 0)
+            possible &= (low[:, :, axis] <= extent * np.maximum(low[:, :, 2], 1e-6)) | (
+                high[:, :, axis] <= extent * np.maximum(high[:, :, 2], 1e-6)
+            )
+        x, y, w, h = cv2.boundingRect(possible.astype(np.uint8))
+        if not w:
+            return None
+        # Keep a four-pixel halo for the full 9x9 correlation window.
+        return np.s_[max(0, y - 4) : y + h + 4, max(0, x - 4) : x + w + 4]
+
     def estimate_depth(source, target):
         # Project each front-facing plane into the other view and compare
         # textured 9x9 patches by zero-mean normalized cross-correlation.
@@ -173,34 +193,41 @@ def wide_view_cloud(model, images):
             np.float32
         )
         shift = (target.projection @ (source.center - target.center)).astype(np.float32)
-        average = mean(source.gray)
-        variance = mean(source.gray**2) - average**2
+        planes = np.linspace(1 / source.far, 1 / source.near, 144, dtype=np.float32)
+        area = sweep_area(rays, shift, planes)
+        depth = np.zeros_like(source.gray)
+        if area is None:
+            return depth
+        gray = source.gray[area]
+        rx, ry, rz = np.ascontiguousarray(rays[area].transpose(2, 0, 1))
+        average = mean(gray)
+        variance = mean(gray**2) - average**2
+        texture = variance > 64
+        if not texture.any():
+            return depth
         best = np.full_like(average, 0.9)
-        depth = np.zeros_like(average)
-        for inverse in np.linspace(
-            1 / source.far, 1 / source.near, 144, dtype=np.float32
-        ):
-            z = rays[:, :, 2] + shift[2] * inverse
+        for inverse in planes:
+            z = rz + shift[2] * inverse
             divisor = np.maximum(z, 1e-6)
-            u = (rays[:, :, 0] + shift[0] * inverse) / divisor
-            v = (rays[:, :, 1] + shift[1] * inverse) / divisor
+            u = (rx + shift[0] * inverse) / divisor
+            v = (ry + shift[1] * inverse) / divisor
             warped = cv2.remap(target.gray, u, v, cv2.INTER_LINEAR)
             local = mean(warped)
-            covariance = mean(source.gray * warped) - average * local
+            covariance = mean(gray * warped) - average * local
             score = covariance / np.sqrt(
                 np.maximum(variance * (mean(warped**2) - local**2), 1)
             )
             better = (
                 (score > best)
-                & (variance > 64)
+                & texture
                 & (z > 0)
                 & (u > 5)
                 & (u < width - 6)
                 & (v > 5)
                 & (v < height - 6)
             )
-            best[better] = score[better]
-            depth[better] = 1 / inverse
+            np.copyto(best, score, where=better)
+            np.copyto(depth[area], 1 / inverse, where=better)
         return depth
 
     cloud = colmap.Reconstruction()
@@ -222,11 +249,26 @@ def wide_view_cloud(model, images):
         for point, color in zip(xyz[indices], source.rgb[mask][indices]):
             cloud.add_point3D(point, colmap.Track(), color)
 
-    for source, target in combinations(views, 2):
+    def sweep(pair):
+        source, target = pair
         forward = estimate_depth(source, target)
+        # A point must pass the consistency check in both directions.
+        if not forward.any():
+            return None
         reverse = estimate_depth(target, source)
-        add_consistent_points(source, target, forward, reverse)
-        add_consistent_points(target, source, reverse, forward)
+        if not reverse.any():
+            return None
+        return source, target, forward, reverse
+
+    # OpenCV and NumPy release the GIL during the expensive plane sweeps.
+    # Consume pairs in order, keeping all COLMAP writes on this thread.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for result in pool.map(sweep, combinations(views, 2)):
+            if result is None:
+                continue
+            source, target, forward, reverse = result
+            add_consistent_points(source, target, forward, reverse)
+            add_consistent_points(target, source, reverse, forward)
     return cloud
 
 

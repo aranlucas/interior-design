@@ -217,6 +217,32 @@ the 3D view to submitting the first draw went from 2,084 ms to 1,549 ms across
 five JSON and seven packed-preview loads. The server yields between 64 KiB
 chunks so response scanning can run alongside other requests.
 
+### Wide-angle reconstruction
+
+When the regular matcher cannot align a small set of equally sized photos,
+the worker reuses one set of LoFTR features per photo. It still compares every
+pair. The depth search excludes areas outside the other camera at every
+candidate depth, retaining the full 9 × 9 neighbourhood for candidate pixels.
+Up to three pairs run concurrently. The main thread adds their points in order.
+
+These local CPU measurements cover the fallback only. Four synthetic views
+of a textured room produced the same 19,944 keypoints and 24,051 matches.
+Two matching runs went from 12.7–14.3 seconds to 7.6–8.3 seconds. Depth
+estimation on that recovered model went from 4.48 to 1.80 seconds and both
+exports contained the same 240,000 points, byte for byte. Reusing features
+costs memory during a job. A separate six-photo square batch reached about
+5 GiB peak process memory locally.
+
+For six 750 × 500 views of a textured plane spaced 24 degrees apart, median
+depth estimation across three runs fell from 12.78 to 1.72 seconds. Across
+three 560 × 372 views spaced 18 degrees apart it fell from 1.50 to 0.58
+seconds. Overlap, texture and hardware affect these times. The measurements
+exclude cloud startup, GPU matching, network time and SQLite writes.
+
+The CPU tests in `scripts/gpu/test_dense.py` check known depth for close
+views and for views that only overlap through the middle camera. They run
+without a Modal token or a GPU.
+
 ## Multi-photo uploads
 
 With six 4000 × 3000 JPEGs, preparation now runs one photo ahead of the
