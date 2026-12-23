@@ -7,7 +7,6 @@ const job = (id: string, status: GenerationJob["status"]): GenerationJob => ({
   id,
   status,
   roomId: "room",
-  owner: "owner",
   error: null,
   designId: null,
   createdAt: "",

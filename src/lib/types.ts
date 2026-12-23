@@ -102,7 +102,6 @@ export const assetUrl = (key: string) => `/api/media?key=${encodeURIComponent(ke
 
 export type GenerationJob = {
   id: string;
-  owner: string;
   roomId: string;
   status: "running" | "succeeded" | "failed";
   error: string | null;

@@ -345,7 +345,6 @@ export function useStudio(roomId: string) {
     queryClient.setQueryData(generationOptions().queryKey, {
       job: {
         id: jobId,
-        owner: "",
         roomId,
         status: "running",
         error: null,
