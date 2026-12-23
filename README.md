@@ -1,6 +1,6 @@
 # Roomform
 
-An interior design studio built with TanStack Start + Router, React, Vercel AI SDK, and direct OpenAI image editing. It runs as one Node service with SQLite on a persistent volume, and a Railway configuration is included. There is no live deployment: the former Railway service at `roomform-production.up.railway.app` is offline.
+An interior design studio built with TanStack Start + Router, React, Vercel AI SDK, and direct OpenAI image editing. It runs as one Node service with SQLite on a persistent volume, and a Railway configuration is included. The live service runs at [roomform.up.railway.app](https://roomform.up.railway.app).
 
 Create a room, upload listing/camera photos, collect product photos or IKEA links, select references, and generate or refine a photorealistic visualization — from photos, a 3D guide, or freestyle with no photo at all. Original architecture remains the prompt's authority. Results include history, downloads, brush edits, before/after videos and a before/after slider.
 
@@ -42,7 +42,7 @@ Mount a persistent volume at `/data`, set `DATA_DIR=/data`, and use one replica.
 
 ## Authentication
 
-Roomform uses a local Better Auth instance with one sign-in method, the `sidequest` generic OAuth provider. In [Auth operator](https://auth.aranlucas.workers.dev/account/operator), choose **Create client** for a confidential web client with authorization code, HTTP Basic (`client_secret_basic`), PKCE and `openid profile email`. Set `APP_URL` to the non-loopback HTTPS origin and register exactly `<APP_URL>/api/auth/callback/sidequest`. The former Railway deployment is offline. If restored at its original origin, register `https://roomform-production.up.railway.app/api/auth/callback/sidequest`. Logout is local and needs no post-logout URL. Use a separate registered HTTPS origin for authenticated development or `npm run dev:local` on loopback without credentials.
+Roomform uses a local Better Auth instance with one sign-in method, the `sidequest` generic OAuth provider. In [Auth operator](https://auth.aranlucas.workers.dev/account/operator), choose **Create client** for a confidential web client with authorization code, HTTP Basic (`client_secret_basic`), PKCE and `openid profile email`. Set `APP_URL` to the non-loopback HTTPS origin and register exactly `<APP_URL>/api/auth/callback/sidequest`. The production callback registered with shared Auth is `https://roomform.up.railway.app/api/auth/callback/sidequest`. Logout is local and needs no post-logout URL. Use a separate registered HTTPS origin for authenticated development or `npm run dev:local` on loopback without credentials.
 
 Set `AUTH_CLIENT_ID` in the service environment and store the matching `AUTH_CLIENT_SECRET` in the Bitwarden entry referenced by `.env.schema`. Keep a stable random `SESSION_SECRET` of at least 32 characters in Bitwarden. Better Auth checks state, nonce, signature, expiry and audience. Roomform pins the issuer to `https://auth.aranlucas.workers.dev/api/auth` and the ID-token algorithm to RS256. UserInfo must match the verified subject.
 
