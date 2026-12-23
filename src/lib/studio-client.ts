@@ -20,7 +20,7 @@ export const studioUrls = {
   importReference: "/api/import?changeOnly=1",
 } as const;
 export type View = "photo" | "room" | "design" | "compare";
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request(path: string, init?: RequestInit) {
   const r = await fetch(path, init);
   if (!r.ok) {
     const text = await r.text();
@@ -31,7 +31,10 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
       throw e;
     }
   }
-  return r.json();
+  return r;
+}
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await request(path, init)).json();
 }
 export const json = (body: unknown) => ({
   method: "POST",

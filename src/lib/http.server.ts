@@ -1,6 +1,13 @@
 import { Duplex } from "node:stream";
 import { createGzip } from "node:zlib";
 
+export function acceptsGzip(request: Request) {
+  return request.headers
+    .get("Accept-Encoding")
+    ?.split(",")
+    .some((token) => token.trim().toLowerCase() === "gzip");
+}
+
 export async function handle(work: () => Promise<Response>) {
   try {
     return await work();
@@ -48,11 +55,7 @@ export function compressStudioResponse(request: Request, response: Response) {
 
   const headers = new Headers(response.headers);
   headers.append("Vary", "Accept-Encoding");
-  const gzip = request.headers
-    .get("Accept-Encoding")
-    ?.split(",")
-    .some((token) => token.trim().toLowerCase() === "gzip");
-  if (!gzip) return new Response(response.body, { headers });
+  if (!acceptsGzip(request)) return new Response(response.body, { headers });
   headers.delete("Content-Length");
   headers.set("Content-Encoding", "gzip");
   // Numeric point clouds are large. Level 2 spends less CPU for nearly the same transfer size.
