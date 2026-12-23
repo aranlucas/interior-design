@@ -3,6 +3,7 @@ import { beforeAll, afterAll, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { jpegDimensions } from "./image-size";
 vi.mock("ai", () => ({ generateImage: vi.fn() }));
 import { generateImage } from "ai";
 function generatedImage(bytes: number[]) {
@@ -125,6 +126,71 @@ function png(width: number, height: number) {
   view.setUint32(20, height);
   return bytes;
 }
+// A 640 × 320 one-bit PNG with black and white halves, independent of the JPEG encoder.
+const providerPng = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAoAAAAFAAQAAAAAEtvCnAAAAc0lEQVR42u3MgQAAAAwEofeX3hQOoADaoosmFAqFQqFQKBQKhUKhUCgUCoVCoVAoFAqFQqFQKBQKhUKhUCgUCoVCoVAoFAqFQqFQKBQKhUKhUCgUCoVCoVAoFAqFQqFQKBQKhUKhUCgUCoVCoVAoFAqFzQOX9NDgQRGrbwAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+async function previewBatch(owner: string) {
+  const s = await import("./storage.server");
+  const { startGeneration } = await import("./generation.server");
+  const roomId = crypto.randomUUID();
+  s.createRoom(owner, () => ({
+    id: roomId,
+    name: "Room",
+    type: "Living",
+    notes: "",
+    style: "",
+    assets: [],
+    designs: [],
+    createdAt: new Date().toISOString(),
+  }));
+  const { jobId } = await startGeneration(owner, {
+    roomId,
+    assetIds: [],
+    notes: "",
+    style: "",
+    mode: "freestyle",
+    count: 2,
+  });
+  await vi.waitFor(() => expect(s.getJob(owner, jobId)?.status).not.toBe("running"));
+  return { s, job: s.getJob(owner, jobId)!, designs: (await s.rooms(owner))[0].designs };
+}
+
+it("publishes a ready JPEG with the original and keeps a variation whose preview fails", async () => {
+  const truncated = png(640, 320);
+  vi.mocked(generateImage)
+    .mockResolvedValueOnce({ image: generatedImage([...providerPng]) } as never)
+    .mockResolvedValueOnce({ image: generatedImage([...truncated]) } as never);
+  const {
+    s,
+    job,
+    designs: [valid, fallback],
+  } = await previewBatch("preview-batch");
+  expect(job.status).toBe("succeeded");
+  expect(await s.load(valid.key)).toEqual(new Uint8Array(providerPng));
+  expect(valid.previewKey).toBeDefined();
+  expect(jpegDimensions((await s.load(valid.previewKey!))!)).toEqual({ width: 320, height: 160 });
+  expect(fallback.previewKey).toBeUndefined();
+  expect(await s.load(fallback.key)).toEqual(truncated);
+});
+
+it("leaves no staged images or thumbnails when the next variation fails", async () => {
+  const owner = "aborted-preview-batch";
+  vi.mocked(generateImage)
+    .mockResolvedValueOnce({ image: generatedImage([...providerPng]) } as never)
+    .mockRejectedValueOnce(new Error("Provider failed"));
+  const { s, job, designs } = await previewBatch(owner);
+  expect(job.status).toBe("failed");
+  expect(designs).toEqual([]);
+  expect(
+    s
+      .db()
+      .prepare("SELECT 1 FROM objects WHERE key GLOB ?")
+      .get(s.ownerPrefix(owner) + "*"),
+  ).toBeUndefined();
+});
 it("edits a design with a brush mask through the OpenAI edits endpoint", async () => {
   const s = await import("./storage.server");
   const { startEditGeneration } = await import("./generation.server");

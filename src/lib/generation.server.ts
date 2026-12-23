@@ -21,7 +21,8 @@ import {
 } from "./storage.server";
 import { designInput } from "./validation";
 import { buildPrompt, buildEditPrompt, buildFinalPrompt, isOutdoor } from "./generation-prompts";
-import { outputSize, orientationSize, pngDimensions } from "./image-size";
+import { maxOutputPixels, outputSize, orientationSize, pngDimensions } from "./image-size";
+import { attachPreview } from "./room-actions.server";
 import { analyzeLayout } from "./layout.server";
 import { assertCurrentGuide, prepareRoomGuide } from "./room-guide.server";
 import {
@@ -45,11 +46,21 @@ async function loadReference(key: string) {
 }
 /** Keep prompts beside the image to limit the size of room metadata. */
 const promptKeyFor = (designKey: string) => designKey.replace(/\.png$/, "-prompt.txt");
-const promptBlob = (design: Design, prompt: string) => ({
-  key: design.promptKey!,
-  bytes: Buffer.from(prompt),
-  type: "text/plain",
-});
+/** Only decode provider PNGs, one at a time under the existing heavy-work lease. */
+async function generatedPreview(image: Buffer) {
+  const size = pngDimensions(image);
+  if (!size || size.width * size.height > maxOutputPixels) return;
+  try {
+    const { default: sharp } = await import("sharp");
+    return await sharp(image, { limitInputPixels: maxOutputPixels })
+      .resize({ width: 320, height: 320, fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 82 })
+      .toBuffer();
+  } catch {
+    // Keep the paid result. The studio can still build a preview from the original.
+    console.warn("Could not prepare a design thumbnail. Using the browser fallback.");
+  }
+}
 /** The placement pre-pass only helps when there are products to place in a furnished room. */
 export function wantsPlacementPlan(mode: z.infer<typeof designInput>["mode"], refKinds: string[]) {
   return (mode === "redesign" || mode === "stage") && refKinds.includes("product");
@@ -95,16 +106,21 @@ async function admitJob(owner: string, roomId: string, ttl: number, admit: () =>
   }
 }
 /** Publish an edit or a final render and its media in one commit. */
-async function persistDesigns(
+async function persistDesign(
   owner: string,
   roomId: string,
-  designs: Design[],
-  blobs: { key: string; bytes: Uint8Array; type: string }[],
+  design: Design,
+  base64: string,
+  prompt: string,
 ) {
+  const image = Buffer.from(base64, "base64");
+  const preview = await generatedPreview(image);
   return mutateRoom(owner, roomId, ({ prepend }) => {
-    for (const blob of blobs) writeObject(blob.key, blob.bytes, blob.type);
-    prepend(designs);
-    return designs[0].id;
+    writeObject(design.key, image, "image/png");
+    writeObject(design.promptKey!, prompt, "text/plain");
+    if (preview) attachPreview(owner, roomId, design, preview);
+    prepend([design]);
+    return design.id;
   });
 }
 export async function startGeneration(owner: string, raw: z.input<typeof designInput>) {
@@ -231,6 +247,8 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
             : settings.size;
       const deadline = AbortSignal.timeout(ttl - 30_000);
       const designs: Design[] = [];
+      // Stage originals one at a time. Only the small JPEGs wait for the batch commit.
+      const previews = new Map<Design, Uint8Array>();
       // Variations share one prompt: stored once, after every image succeeds.
       const promptKey = `${ownerPrefix(u.sub)}${room.id}/${crypto.randomUUID()}-prompt.txt`;
       try {
@@ -286,7 +304,10 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
             },
           };
           designs.push(design);
-          await save(design.key, Buffer.from(result.image.base64, "base64"), "image/png");
+          const image = Buffer.from(result.image.base64, "base64");
+          await save(design.key, image, "image/png");
+          const preview = await generatedPreview(image);
+          if (preview) previews.set(design, preview);
           if (design.guide && guide) {
             await save(design.guide.key, guide.image, "image/jpeg");
             await save(design.guide.layoutKey, guide.snapshot, "application/json");
@@ -294,6 +315,7 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
         });
         return await mutateRoom(u.sub, room.id, ({ prepend }) => {
           writeObject(promptKey, prompt, "text/plain");
+          for (const [design, preview] of previews) attachPreview(owner, room.id, design, preview);
           prepend(designs);
           return designs[0].id;
         });
@@ -375,15 +397,7 @@ export async function startFinalRender(owner: string, input: { roomId: string; d
         inferred: source.inferred,
         generation,
       };
-      return persistDesigns(
-        owner,
-        room.id,
-        [design],
-        [
-          { key: design.key, bytes: Buffer.from(result.image.base64, "base64"), type: "image/png" },
-          promptBlob(design, prompt),
-        ],
-      );
+      return persistDesign(owner, room.id, design, result.image.base64, prompt);
     },
     releaseWork,
   ).catch((error) => console.error("Could not settle final render job", error));
@@ -514,15 +528,7 @@ export async function startEditGeneration(
         assetIds: references.length ? references.map((r) => r.id) : undefined,
         generation,
       };
-      return persistDesigns(
-        owner,
-        room.id,
-        [design],
-        [
-          { key: design.key, bytes: Buffer.from(b64, "base64"), type: "image/png" },
-          promptBlob(design, prompt),
-        ],
-      );
+      return persistDesign(owner, room.id, design, b64, prompt);
     },
     releaseWork,
   ).catch((error) => console.error("Could not settle edit job", error));
