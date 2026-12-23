@@ -21,11 +21,13 @@ const CM_PER_UNIT: Record<string, number> = {
   inches: 2.54,
   '"': 2.54,
   "”": 2.54,
+  "″": 2.54,
   ft: 30.48,
   foot: 30.48,
   feet: 30.48,
   "'": 30.48,
   "’": 30.48,
+  "′": 30.48,
 };
 const UNIT_GROUP = `(${Object.keys(CM_PER_UNIT)
   .sort((a, b) => b.length - a.length)
@@ -75,6 +77,15 @@ function assign(target: Dimensions, axis: Axis, value: number) {
   if (target[axis] === undefined) target[axis] = Math.round(value * 10) / 10;
 }
 
+/** In `W 84" D 37"` each letter labels the number after it, so 84 must not be read as the depth. */
+function labelsComeFirst(text: string) {
+  const beforeNumbers = text.slice(0, text.search(/\d/));
+  return (
+    /\b[wdh]\s*[:=]?\s*$/i.test(beforeNumbers) ||
+    AXIS_WORDS.some(([word]) => word.test(beforeNumbers))
+  );
+}
+
 function labeledScan(text: string): Dimensions | undefined {
   const result: Dimensions = {};
   for (const [word, axis] of AXIS_WORDS) {
@@ -85,6 +96,13 @@ function labeledScan(text: string): Dimensions | undefined {
   }
   for (const [letter, axis] of AXIS_LETTERS) {
     const match = text.match(new RegExp(`\\b${letter}\\s*[:=]\\s*${NUM}\\s*${UNIT_GROUP}`, "i"));
+    const value = match ? toNumber(match[1]) : undefined;
+    const cm = match ? unitToCm(match[2]) : undefined;
+    if (value !== undefined && cm !== undefined) assign(result, axis, value * cm);
+  }
+  // Shops also put the letter last: 18"W x 24"D. "84 in w/ cushions" is not a width.
+  for (const [letter, axis] of labelsComeFirst(text) ? [] : AXIS_LETTERS) {
+    const match = text.match(new RegExp(`${NUM}\\s*${UNIT_GROUP}\\s*${letter}\\b(?!/)`, "i"));
     const value = match ? toNumber(match[1]) : undefined;
     const cm = match ? unitToCm(match[2]) : undefined;
     if (value !== undefined && cm !== undefined) assign(result, axis, value * cm);
@@ -130,6 +148,17 @@ function positionalScan(text: string, fallbackCmPerUnit?: number): Dimensions | 
   return count >= 2 ? result : undefined;
 }
 
+/** Reads 5′6″ as one length of 66″, so the inches are not taken for the whole width. */
+function joinFeetAndInches(text: string) {
+  return text.replace(
+    new RegExp(`(\\d+)\\s*['’′]\\s*${NUM}\\s*["”″]`, "g"),
+    (whole, feet: string, inches: string) => {
+      const value = toNumber(inches);
+      return value === undefined ? whole : `${Number(feet) * 12 + value}″`;
+    },
+  );
+}
+
 function scan(text: string, fallbackCmPerUnit?: number): Dimensions | undefined {
   const labeled = labeledScan(text);
   const positional = positionalScan(text, fallbackCmPerUnit);
@@ -141,7 +170,7 @@ function scan(text: string, fallbackCmPerUnit?: number): Dimensions | undefined 
 /** Parses product dimension strings like "211 × 88 × 83 cm", "W:228cm D:98cm H:80cm" or `84 1/4"`. */
 export function parseDimensions(text: string | undefined): Dimensions | undefined {
   if (!text?.trim()) return undefined;
-  const result = scan(text);
+  const result = scan(joinFeetAndInches(text));
   return result && (result.widthCm || result.depthCm || result.heightCm) ? result : undefined;
 }
 
