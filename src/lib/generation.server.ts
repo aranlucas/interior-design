@@ -1,6 +1,6 @@
 import { forEachInOrder } from "./for-each-in-order";
 import { ENV } from "varlock/env";
-import { createOpenAI } from "@ai-sdk/openai";
+import { aiConnection, aiProvider, requestModel } from "./ai-provider.server";
 import { generateImage } from "ai";
 import {
   assertImageBudget,
@@ -119,8 +119,8 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
   const u = { sub: owner };
   const settings = input.imageSettings ?? defaultImageSettings;
   const model = ENV.OPENAI_IMAGE_MODEL || defaultImageModel;
-  if (!ENV.OPENAI_API_KEY)
-    throw new Error("Add OPENAI_API_KEY to the server environment to generate a design.");
+  if (!aiConnection().apiKey)
+    throw new Error("Configure an AI provider on the server to generate a design.");
   const all = await rooms(u.sub);
   const room = all.find((r) => r.id === input.roomId);
   if (!room) throw new Response("Room not found", { status: 404 });
@@ -228,7 +228,7 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
         if (!bytes) throw new Error("The previous design image is missing. Choose another design.");
         images.push(bytes);
       }
-      const provider = createOpenAI({ apiKey: ENV.OPENAI_API_KEY });
+      const provider = aiProvider();
       const size =
         input.mode === "freestyle"
           ? orientationSize(input.orientation)
@@ -250,7 +250,7 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
           const result = await retryImageRequest(
             () =>
               generateImage({
-                model: provider.image(model),
+                model: provider.image(requestModel(model)),
                 prompt: { text: prompt, images },
                 size,
                 providerOptions: { openai: { quality: settings.quality, outputFormat: "png" } },
@@ -330,8 +330,8 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
 }
 /** Re-render a chosen draft at maximum quality, keeping its content unchanged. */
 export async function startFinalRender(owner: string, input: { roomId: string; designId: string }) {
-  if (!ENV.OPENAI_API_KEY)
-    throw new Error("Add OPENAI_API_KEY to the server environment to render a design.");
+  if (!aiConnection().apiKey)
+    throw new Error("Configure an AI provider on the server to render a design.");
   const model = ENV.OPENAI_IMAGE_MODEL || defaultImageModel;
   const room = (await rooms(owner)).find((r) => r.id === input.roomId);
   if (!room) throw new Response("Room not found", { status: 404 });
@@ -354,7 +354,7 @@ export async function startFinalRender(owner: string, input: { roomId: string; d
       const result = await retryImageRequest(
         () =>
           generateImage({
-            model: createOpenAI({ apiKey: ENV.OPENAI_API_KEY }).image(model),
+            model: aiProvider().image(requestModel(model)),
             prompt: { text: prompt, images: [bytes] },
             size,
             providerOptions: {
@@ -422,8 +422,8 @@ export async function startEditGeneration(
     assetIds?: string[];
   },
 ) {
-  if (!ENV.OPENAI_API_KEY)
-    throw new Error("Add OPENAI_API_KEY to the server environment to edit a design.");
+  if (!aiConnection().apiKey)
+    throw new Error("Configure an AI provider on the server to edit a design.");
   const room = (await rooms(owner)).find((r) => r.id === input.roomId);
   if (!room) throw new Response("Room not found", { status: 404 });
   const source = room.designs.find((d) => d.id === input.designId);
@@ -470,7 +470,7 @@ export async function startEditGeneration(
         references.map((ref) => ({ name: ref.name, kind: ref.kind, dimensions: ref.dimensions })),
       );
       const form = new FormData();
-      form.set("model", model);
+      form.set("model", requestModel(model));
       form.set("prompt", prompt);
       const imageField = refBytes.length ? "image[]" : "image";
       form.append(
@@ -492,9 +492,9 @@ export async function startEditGeneration(
       form.set("output_format", "png");
       const signal = AbortSignal.timeout(270_000);
       const data = await retryImageRequest(async () => {
-        const response = await fetch("https://api.openai.com/v1/images/edits", {
+        const response = await fetch(`${aiConnection().baseURL}/images/edits`, {
           method: "POST",
-          headers: { Authorization: `Bearer ${ENV.OPENAI_API_KEY}` },
+          headers: { Authorization: `Bearer ${aiConnection().apiKey}` },
           body: form,
           signal,
         });

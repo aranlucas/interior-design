@@ -1,3 +1,4 @@
+import { aiConnection } from "./ai-provider.server";
 import { ENV } from "varlock/env";
 import { defaultImageModel } from "./image-settings";
 import { user, devBypass } from "./auth.server";
@@ -10,7 +11,8 @@ export async function readStudio(request: Request) {
       user: identity,
       local: devBypass(),
       authConfigured: !!ENV.AUTH_CLIENT_ID,
-      generationConfigured: !!ENV.OPENAI_API_KEY,
+      generationConfigured: !!aiConnection().apiKey,
+      ...(aiConnection().routed ? { viaZeroRouter: true } : {}),
       imageModel: ENV.OPENAI_IMAGE_MODEL || defaultImageModel,
     },
     rooms: identity ? (await rooms(identity.sub)).map(roomSummary) : [],

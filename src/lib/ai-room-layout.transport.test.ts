@@ -7,13 +7,31 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
-it("serializes the installed SDK's real vision request with structured output and private storage disabled", async () => {
+it.each([
+  ["https://api.openai.com/v1/responses", "transport-test-key", "gpt-6.1-sol"],
+  ["https://router.example/v1/responses", "gateway-key", "@openai/gpt-6.2-sol"],
+])("sends strict private draft and review requests to %s", async (endpoint, key, model) => {
+  if (key === "gateway-key") {
+    vi.stubEnv("ZEROROUTER_BASE_URL", "https://router.example/v1/");
+    vi.stubEnv("ZEROROUTER_API_KEY", key);
+    vi.stubEnv("OPENAI_ROOM_LAYOUT_MODEL", "gpt-6.2-sol");
+  }
   vi.stubEnv("OPENAI_API_KEY", "transport-test-key");
   let requests = 0;
-  let requestBody: Record<string, unknown> | undefined;
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     requests++;
-    requestBody = JSON.parse(String(init?.body));
+    expect(String(url)).toBe(endpoint);
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer " + key);
+    const body = JSON.parse(String(init?.body));
+    expect(body.model).toBe(model);
+    expect(body.store).toBe(false);
+    expect(body.reasoning.effort).toBe("high");
+    const schema = body.text.format.schema;
+    expect(nonStrictObjects(schema)).toEqual([]);
+    expect(schema.properties.walls.items.required).toContain("material");
+    expect(schema.properties.fixtures.items.required).toContain("material");
+    expect(JSON.stringify(body)).toContain("data:image/png;base64,");
+    expect(body.text.format.type).toBe("json_schema");
     return Response.json({
       id: "resp_test",
       object: "response",
@@ -54,12 +72,4 @@ it("serializes the installed SDK's real vision request with structured output an
   });
   expect(requests).toBe(2);
   expect(result.scene.kind).toBe("ai-layout");
-  expect(requestBody?.store).toBe(false);
-  expect(JSON.stringify(requestBody)).toContain("data:image/png;base64,");
-  expect(requestBody?.text).toMatchObject({ format: { type: "json_schema" } });
-  // Strict structured output: every property of every object must be required.
-  const schema = (requestBody?.text as { format?: { schema?: unknown } } | undefined)?.format
-    ?.schema;
-  expect(schema).toBeDefined();
-  expect(nonStrictObjects(schema)).toEqual([]);
 });

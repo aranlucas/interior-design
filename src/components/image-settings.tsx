@@ -71,7 +71,7 @@ export function ImageSettings({
         <summary>Model & API credits</summary>
         <div>
           <span className="model-name">{model}</span>
-          <p>PNG download. Each generation uses the server’s OpenAI API key.</p>
+          <p>PNG download. Each generation uses the server’s configured image provider.</p>
           <p>
             Eligible ChatGPT Pro and Business subscribers can claim API credits for a linked
             organization. Use a key from that organization; unused credits expire.

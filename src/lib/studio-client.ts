@@ -5,6 +5,7 @@ export type Session = {
   local: boolean;
   authConfigured: boolean;
   generationConfigured: boolean;
+  viaZeroRouter?: boolean;
   imageModel: string;
 };
 export const studioUrls = {

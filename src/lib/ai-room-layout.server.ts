@@ -1,6 +1,6 @@
 import { forEachInOrder } from "./for-each-in-order";
 import { ENV } from "varlock/env";
-import { createOpenAI } from "@ai-sdk/openai";
+import { aiConnection, aiProvider, requestModel } from "./ai-provider.server";
 import { generateText, Output, type ModelMessage } from "ai";
 import {
   aiRoomLayoutInput,
@@ -31,7 +31,7 @@ export async function runAiRoomLayout({
   progress: (stage: string) => Promise<void>;
   signal: AbortSignal;
 }) {
-  if (!ENV.OPENAI_API_KEY)
+  if (!aiConnection().apiKey)
     throw new Error("AI-assisted room builds aren’t configured on this server.");
   await progress("Preparing room photos for AI");
   const sources = selectAiRoomPhotos(photos);
@@ -67,7 +67,7 @@ For EVERY photo, add one camera: the plan x,z where it was taken, its height (ab
 Before returning, check handedness against at least two opposing photo views when available: a fixture on the right of a photo facing plan +z must have larger x than the photo's viewing position; facing -z reverses that relationship. Preserve the observed left/right order of stairs, appliances, doors, windows, and air conditioners. Also verify polygon topology, one wall per edge, non-overlapping fixture placement, opening bounds, and evidence references. Summarize what is visible, and list the uncertain proportions, unseen walls, and limitations as assumptions. Identify floorMaterial and each wall/fixture material from visible appearance using paint, wood, tile, stone, concrete, metal, fabric, glass, or unknown. Colors describe surface albedo, not baked-in shadows or highlights. Do not invent textures or finishes on unseen surfaces.`;
   const request = (review?: string) =>
     generateText({
-      model: createOpenAI({ apiKey: ENV.OPENAI_API_KEY })(modelName),
+      model: aiProvider()(requestModel(modelName)),
       output: Output.object({ schema: aiRoomLayoutInput }),
       instructions,
       messages: [
@@ -86,7 +86,13 @@ Before returning, check handedness against at least two opposing photo views whe
       maxOutputTokens: 10000,
       maxRetries: 0,
       abortSignal: signal,
-      providerOptions: { openai: { store: false, reasoningEffort: "high" } },
+      providerOptions: {
+        openai: {
+          store: false,
+          reasoningEffort: "high",
+          ...(aiConnection().routed ? { forceReasoning: true } : {}),
+        },
+      },
     });
   const draft = await request();
   signal.throwIfAborted();
