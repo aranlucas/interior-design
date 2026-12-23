@@ -5,11 +5,245 @@ from tempfile import TemporaryDirectory
 
 import modal
 
+
+def matcher_weights():
+    import torch
+
+    return torch.hub.load_state_dict_from_url(
+        "https://huggingface.co/kornia/loftr/resolve/main/loftr_outdoor.ckpt",
+        file_name="loftr-21f5bec5968178e8bc8b7633441836fe5de4f47d861dd2cd7dc38e271b0479ec.ckpt",
+        check_hash=True,
+        weights_only=True,
+        map_location="cpu",
+    )
+
+
+def cache_matcher():
+    matcher_weights()
+
+
+def match_wide_views(images, database):
+    """Recover correspondences for small, same-size wide-angle photo sets."""
+    from itertools import combinations
+
+    import numpy as np
+    import pycolmap as colmap
+    import torch
+    from kornia.feature import LoFTR
+    from PIL import Image
+
+    paths = sorted(images.iterdir())
+    with Image.open(paths[0]) as first:
+        size = first.size
+    # Bound pairwise inference cost and preserve the aspect ratio on an 8px grid.
+    shape = tuple(max(8, round(96 * side / max(size)) * 8) for side in size)
+    views = []
+    for path in paths:
+        with Image.open(path) as photo:
+            if photo.size != size:
+                return False
+            gray = np.array(photo.convert("L").resize(shape))
+            views.append(torch.tensor(gray, dtype=torch.float32)[None, None] / 255)
+
+    torch.set_num_threads(4)
+    matcher = LoFTR(pretrained=None)
+    matcher.load_state_dict(matcher_weights()["state_dict"])
+    matcher.eval()
+
+    colmap.Database.open(database).close()
+    colmap.import_images(
+        database,
+        images,
+        camera_mode=colmap.CameraMode.SINGLE,
+        options=colmap.ImageReaderOptions(
+            camera_model="SIMPLE_PINHOLE", default_focal_length_factor=0.5
+        ),
+    )
+    pairs = database.with_suffix(".txt")
+    # LoFTR refines locations per pair. Share feature IDs across views by
+    # coarse grid cell, then average their refined coordinates for COLMAP.
+    features = [{} for _ in paths]
+    with (
+        colmap.Database.open(database) as db,
+        pairs.open("w") as stream,
+        torch.inference_mode(),
+    ):
+        ids = {im.name: im.image_id for im in db.read_all_images()}
+        for i, j in combinations(range(len(paths)), 2):
+            result = matcher({"image0": views[i], "image1": views[j]})
+            keep = result["confidence"] > 0.25
+            if keep.sum() < 15:
+                continue
+            columns = []
+            for side, index in enumerate((i, j)):
+                table = features[index]
+                column = []
+                for xy in result[f"keypoints{side}"][keep].numpy():
+                    cell = tuple(np.rint(xy / 8))
+                    key, samples = table.setdefault(cell, (len(table), []))
+                    samples.append(xy)
+                    column.append(key)
+                columns.append(column)
+            a, b = paths[i].name, paths[j].name
+            db.write_matches(ids[a], ids[b], np.array(columns, dtype=np.uint32).T)
+            print(a, b, file=stream)
+        if sum(bool(table) for table in features) < 3:
+            return False
+        for path, table in zip(paths, features):
+            if table:
+                xy = np.array(
+                    [np.mean(samples, axis=0) for _, samples in table.values()]
+                )
+                db.write_keypoints(
+                    ids[path.name],
+                    (xy * (np.array(size) / shape) + 0.5).astype(np.float32),
+                )
+    colmap.verify_matches(database, pairs)
+    return True
+
+
+def wide_view_cloud(model, images):
+    """Plane-sweep stereo for shared pinhole cameras with limited triple overlap."""
+    from itertools import combinations
+    from typing import NamedTuple
+
+    import cv2
+    import numpy as np
+    import pycolmap as colmap
+    from PIL import Image
+
+    class View(NamedTuple):
+        gray: np.ndarray
+        rgb: np.ndarray
+        projection: np.ndarray
+        center: np.ndarray
+        near: float
+        far: float
+
+    camera = next(iter(model.cameras.values()))
+    scale = min(1, 750 / max(camera.width, camera.height))
+    width, height = round(camera.width * scale), round(camera.height * scale)
+    intrinsics = camera.calibration_matrix()
+    intrinsics[0] *= width / camera.width
+    intrinsics[1] *= height / camera.height
+    intrinsics[:2, 2] -= 0.5  # COLMAP pixel centers start at (0.5, 0.5).
+    views = []
+    for image in model.images.values():
+        if not image.has_pose:
+            continue
+        pose = image.cam_from_world()
+        depths = [
+            (pose * model.points3D[p.point3D_id].xyz)[2]
+            for p in image.points2D
+            if p.has_point3D()
+        ]
+        if len(depths) < 15:
+            continue
+        near, far = np.percentile(depths, [2, 98])
+        if near <= 0:
+            continue
+        with Image.open(images / image.name) as photo:
+            rgb = cv2.resize(
+                np.array(photo.convert("RGB")),
+                (width, height),
+                interpolation=cv2.INTER_AREA,
+            )
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
+        views.append(
+            View(
+                gray,
+                rgb,
+                intrinsics @ pose.rotation.matrix(),
+                image.projection_center(),
+                near * 0.7,
+                far * 1.3,
+            )
+        )
+
+    y, x = np.indices((height, width), dtype=np.float32)
+    pixels = np.stack((x, y, np.ones_like(x)), axis=-1)
+
+    def mean(values):
+        return cv2.boxFilter(values, -1, (9, 9))
+
+    def estimate_depth(source, target):
+        # Project each front-facing plane into the other view and compare
+        # textured 9x9 patches by zero-mean normalized cross-correlation.
+        rays = pixels @ (target.projection @ np.linalg.inv(source.projection)).T.astype(
+            np.float32
+        )
+        shift = (target.projection @ (source.center - target.center)).astype(np.float32)
+        average = mean(source.gray)
+        variance = mean(source.gray**2) - average**2
+        best = np.full_like(average, 0.9)
+        depth = np.zeros_like(average)
+        for inverse in np.linspace(
+            1 / source.far, 1 / source.near, 144, dtype=np.float32
+        ):
+            z = rays[:, :, 2] + shift[2] * inverse
+            divisor = np.maximum(z, 1e-6)
+            u = (rays[:, :, 0] + shift[0] * inverse) / divisor
+            v = (rays[:, :, 1] + shift[1] * inverse) / divisor
+            warped = cv2.remap(target.gray, u, v, cv2.INTER_LINEAR)
+            local = mean(warped)
+            covariance = mean(source.gray * warped) - average * local
+            score = covariance / np.sqrt(
+                np.maximum(variance * (mean(warped**2) - local**2), 1)
+            )
+            better = (
+                (score > best)
+                & (variance > 64)
+                & (z > 0)
+                & (u > 5)
+                & (u < width - 6)
+                & (v > 5)
+                & (v < height - 6)
+            )
+            best[better] = score[better]
+            depth[better] = 1 / inverse
+        return depth
+
+    cloud = colmap.Reconstruction()
+
+    def add_consistent_points(source, target, forward, reverse):
+        mask = forward > 0
+        xyz = (pixels[mask] * forward[mask, None]) @ np.linalg.inv(
+            source.projection
+        ).T + source.center
+        projected = (xyz - target.center) @ target.projection.T
+        z = projected[:, 2]
+        u, v = np.rint(projected[:, :2] / z[:, None]).astype(int).T
+        # Require independent depth estimates to agree within 1.5%.
+        valid = np.abs(reverse[v, u] - z) < 0.015 * z
+        # Bound memory on highly textured scenes with many overlapping pairs.
+        indices = np.flatnonzero(valid)
+        if len(indices) > 20000:
+            indices = indices[np.linspace(0, len(indices) - 1, 20000, dtype=int)]
+        for point, color in zip(xyz[indices], source.rgb[mask][indices]):
+            cloud.add_point3D(point, colmap.Track(), color)
+
+    for source, target in combinations(views, 2):
+        forward = estimate_depth(source, target)
+        reverse = estimate_depth(target, source)
+        add_consistent_points(source, target, forward, reverse)
+        add_consistent_points(target, source, reverse, forward)
+    return cloud
+
+
 app = modal.App("roomform-dense")
 image = (
     modal.Image.debian_slim(python_version="3.11")
     .apt_install("libsm6", "libxext6", "libgl1", "libxrender1", "libgomp1")
-    .pip_install("pycolmap-cuda12==4.2.1")
+    .pip_install(
+        "torch==2.8.0+cpu", extra_index_url="https://download.pytorch.org/whl/cpu"
+    )
+    .pip_install(
+        "pycolmap-cuda12==4.2.1",
+        "kornia==0.9.2",
+        "pillow==11.3.0",
+        "opencv-python-headless==5.1.0.95",
+    )
+    .run_function(cache_matcher)
 )
 
 
@@ -59,6 +293,19 @@ def reconstruct(photos: list[tuple[str, bytes]]) -> dict:
         options.mapper.init_min_tri_angle = 4
         options.mapper.init_min_num_inliers = 30
         models = colmap.incremental_mapping(database, images, sparse, options)
+        wide = not models and len(photos) <= 6
+        if wide:
+            retry = root / "wide.db"
+            if match_wide_views(images, retry):
+                models = colmap.incremental_mapping(retry, images, sparse, options)
+                models = {
+                    key: model
+                    for key, model in models.items()
+                    if sum(
+                        point.track.length() >= 3 for point in model.points3D.values()
+                    )
+                    >= 15
+                }
         if not models:
             raise ValueError(
                 "Could not align the photos. Try closer overlapping angles."
@@ -68,16 +315,19 @@ def reconstruct(photos: list[tuple[str, bytes]]) -> dict:
         print(f"Aligned {aligned} of {len(photos)} views")
         if aligned < 3:
             raise ValueError("Dense reconstruction needs at least three aligned views.")
-        colmap.undistort_images(dense, sparse / str(best), images, num_threads=4)
-        colmap.patch_match_stereo(
-            dense, options=colmap.PatchMatchOptions(max_image_size=1280)
-        )
         output = root / "room.ply"
-        cloud = colmap.stereo_fusion(
-            root,
-            dense,
-            options=colmap.StereoFusionOptions(min_num_pixels=3, num_threads=4),
-        )
+        if wide:
+            cloud = wide_view_cloud(models[best], images)
+        else:
+            colmap.undistort_images(dense, sparse / str(best), images, num_threads=4)
+            colmap.patch_match_stereo(
+                dense, options=colmap.PatchMatchOptions(max_image_size=1280)
+            )
+            cloud = colmap.stereo_fusion(
+                root,
+                dense,
+                options=colmap.StereoFusionOptions(min_num_pixels=3, num_threads=4),
+            )
         if not cloud.num_points3D():
             raise ValueError("No consistent depth estimates across the photos.")
         print(f"Fused {cloud.num_points3D()} points")
