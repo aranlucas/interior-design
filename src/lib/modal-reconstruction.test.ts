@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { RemoteError } from "modal";
+import { unpackPoints } from "./dense-preview";
 import { densePreview, runModal } from "./modal-reconstruction.server";
 
 const { cancel, get, spawn } = vi.hoisted(() => {
@@ -44,11 +45,52 @@ const cameras = [3, 0, 2].map((index) => ({
 }));
 const ids = ["first", "unaligned", "third", "fourth"];
 it("reads XYZ and RGB without losing the original photo IDs when a view fails to align", () => {
-  const { scene } = densePreview({ ply, cameras, components: 1 }, ids);
+  const { scene, packed } = densePreview({ ply, cameras, components: 1 }, ids);
+  if (packed) throw new Error("A single vertex should stay in JSON");
   expect(scene.positions).toEqual([1, -2, 0.5]);
   expect(scene.colors).toEqual([255, 128, 0]);
   expect(scene.cameras.map((c) => c.assetId)).toEqual(["first", "third", "fourth"]);
 });
+
+function cloud(lastX: number) {
+  const header = ply.subarray(0, -15).toString().replace("vertex 1", "vertex 1024");
+  // Model a view into a larger transport buffer. The final vertex is blue.
+  const data = Buffer.alloc(17 + header.length + 1024 * 15).subarray(17);
+  data.write(header);
+  data.fill(ply.subarray(-15), header.length);
+  data.writeFloatLE(lastX, data.length - 15);
+  data.set([0, 0, 255], data.length - 3);
+  return { ply: data, cameras, components: 1 };
+}
+
+it("preserves the first and last PLY samples, rounded positions and aligned photos in a packed preview", () => {
+  const input = cloud(-3.14159265);
+  const original = Buffer.from(input.ply);
+  const { packed, ply: download } = densePreview(input, ids);
+  if (!packed) throw new Error("Expected a packed preview");
+  const scene = unpackPoints(packed);
+  expect(scene.positions).toHaveLength(3072);
+  expect(scene.positions.slice(0, 3)).toEqual([1, -2, 0.5]);
+  expect(scene.colors.slice(0, 3)).toEqual([255, 128, 0]);
+  expect(scene.positions.slice(-3)).toEqual([-3.14159, -2, 0.5]);
+  expect(scene.colors.slice(-3)).toEqual([0, 0, 255]);
+  expect(scene.cameras.map((c) => c.assetId)).toEqual(["first", "third", "fourth"]);
+  expect(download).toEqual(original);
+});
+
+it("keeps the whole cloud in JSON when the final vertex exceeds the packed range", () => {
+  const { scene, packed } = densePreview(cloud(22000), ids);
+  if (packed) throw new Error("Out-of-range positions should stay in JSON");
+  expect(scene.positions).toHaveLength(3072);
+  expect(scene.positions.slice(0, 3)).toEqual([1, -2, 0.5]);
+  expect(scene.positions.slice(-3)).toEqual([22000, -2, 0.5]);
+  expect(scene.colors.slice(-3)).toEqual([0, 0, 255]);
+});
+
+it("rejects a non-finite vertex instead of publishing a partial preview", () => {
+  expect(() => densePreview(cloud(NaN), ids)).toThrow("Invalid point position");
+});
+
 it("rejects truncated downloads and cameras outside the source batch", () => {
   expect(() => densePreview({ ply: ply.subarray(0, -1), cameras, components: 1 }, ids)).toThrow(
     "Invalid point cloud",

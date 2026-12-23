@@ -4,8 +4,16 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import {
+  minPackedPoints,
+  packCoordinates,
+  pointLimit,
+  pointScale,
+  type SceneMetadata,
+  type ScenePreview,
+  type WriteCoordinate,
+} from "./dense-preview";
 import type { runColmap } from "./colmap-runner.server";
-import type { ReconstructedScene } from "./reconstruction";
 
 export function modalConfigured() {
   return (
@@ -29,7 +37,10 @@ const camera = z.object({
 });
 
 // The pinned PyCOLMAP exporter writes packed little-endian XYZ floats followed by RGB bytes.
-export function densePreview(value: unknown, ids: string[]) {
+export function densePreview(
+  value: unknown,
+  ids: string[],
+): ScenePreview & { components: number; ply: Uint8Array; pointCount: number } {
   const { ply, cameras, components } = z
     .object({
       ply: z.instanceof(Uint8Array),
@@ -50,26 +61,42 @@ export function densePreview(value: unknown, ids: string[]) {
     cameras.some((c) => c.index >= ids.length)
   )
     throw new Error("Invalid photo indices");
-  const scene: ReconstructedScene = {
+  const scene: SceneMetadata = {
     version: 1,
     kind: "dense",
-    positions: [],
-    colors: [],
     cameras: cameras
       .sort((a, b) => a.index - b.index)
       .map(({ index, ...pose }) => ({ ...pose, assetId: ids[index] })),
   };
-  const count = Math.min(pointCount, 200_000);
-  for (let i = 0; i < count; i++) {
-    const offset = header[0].length + Math.floor((i * pointCount) / count) * 15;
-    for (let axis = 0; axis < 3; axis++) {
-      const x = bytes.readFloatLE(offset + axis * 4);
-      if (!Number.isFinite(x)) throw new Error("Invalid point position");
-      scene.positions.push(Math.round(x * 1e5) / 1e5);
-      scene.colors.push(bytes[offset + 12 + axis]);
+  const count = Math.min(pointCount, pointLimit);
+  const start = header[0].length;
+  const view = new DataView(ply.buffer, ply.byteOffset, ply.byteLength);
+  function sample(write: WriteCoordinate) {
+    for (let i = 0; i < count; i++) {
+      const offset = start + Math.floor((i * pointCount) / count) * 15;
+      for (let axis = 0; axis < 3; axis++) {
+        const x = view.getFloat32(offset + axis * 4, true);
+        if (!Number.isFinite(x)) throw new Error("Invalid point position");
+        if (!write(i * 3 + axis, Math.round(x * pointScale), bytes[offset + 12 + axis]))
+          return false;
+      }
     }
+    return true;
   }
-  return { scene, components, ply, pointCount };
+  if (count >= minPackedPoints) {
+    const packed = packCoordinates(scene, count, sample);
+    if (packed) return { scene, packed, components, ply, pointCount };
+  }
+  // Small clouds and coordinates outside the packed range still use JSON.
+  // Resample the original bytes on overflow so no earlier points are lost.
+  const positions = Array<number>(count * 3),
+    colors = Array<number>(count * 3);
+  sample((i, x, c) => {
+    positions[i] = x / pointScale;
+    colors[i] = c;
+    return true;
+  });
+  return { scene: { ...scene, positions, colors }, packed: null, components, ply, pointCount };
 }
 
 export async function runModal({
