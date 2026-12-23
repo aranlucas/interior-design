@@ -22,12 +22,14 @@ function* descendants(root: HTML.ParentNode) {
     }
     yield { node, inMain: frame.main };
     if (!("tagName" in node)) continue;
-    const children = "content" in node ? node.content.childNodes : node.childNodes;
+    // Template content is a separate fragment. Only a main inside it scopes its images.
+    const template = "content" in node;
+    const children = template ? node.content.childNodes : node.childNodes;
     if (children.length)
       stack.push({
         children,
         index: 0,
-        main: frame.main || node.tagName === "main" || attr(node, "role") === "main",
+        main: !template && (frame.main || node.tagName === "main" || attr(node, "role") === "main"),
       });
   }
 }

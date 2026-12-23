@@ -129,6 +129,20 @@ describe("public product references", () => {
     expect(ref.title).toBe("First");
     expect(ref.imageUrl.href).toBe("https://shop.example/first.png");
   });
+  it.each([
+    ['<img src="/template">', "/visible"],
+    ['<img itemprop="image" src="/product">', "/product"],
+    ['<main><img src="/nested"></main>', "/nested"],
+  ])(
+    "matches images inside a template independently of the outer main: %s",
+    (content, expected) => {
+      const ref = extractPageReference(
+        `<main><template>${content}</template><img src="/visible"></main>`,
+        new URL("https://shop.example/item"),
+      );
+      expect(ref.imageUrl.pathname).toBe(expected);
+    },
+  );
   it("keeps the first Amazon primary image even when a different primary ID follows", () => {
     const ref = extractPageReference(
       '<img id="imgBlkFront" src="//cdn.example/front.jpg"><img id="landingImage" data-old-hires="//cdn.example/later.jpg">',
