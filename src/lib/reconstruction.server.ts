@@ -1,3 +1,6 @@
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
+import { packedSuffix, packPoints } from "./dense-preview";
 import { aiConnection } from "./ai-provider.server";
 import { modalConfigured, runModal } from "./modal-reconstruction.server";
 import { selectAiRoomPhotos, validateAiRoomLayout } from "./ai-room-layout";
@@ -18,6 +21,8 @@ import {
   remove,
 } from "./storage.server";
 import type { ReconstructionJob, RoomFields } from "./types";
+
+const compress = promisify(gzip);
 
 type Running = { owner: string; roomId: string; controller: AbortController };
 const runtime = globalThis as typeof globalThis & { roomformReconstruction?: Map<string, Running> };
@@ -158,8 +163,15 @@ async function settle(
           : await runColmap(options);
     const { scene, components } = output;
     options.signal.throwIfAborted();
-    const resultKey = `${ownerPrefix(owner)}${room.id}/reconstruction-${job.id}.json`;
-    const data = JSON.stringify(scene);
+    // Pack large dense previews once, before taking the SQLite write lock.
+    // Small clouds, edits and values that cannot round-trip stay in JSON.
+    const packed =
+      scene.kind === "dense" && scene.positions.length >= 3 * 1024 ? packPoints(scene) : undefined;
+    const data = packed
+      ? await compress(packed, { level: 2, chunkSize: 64 * 1024 })
+      : JSON.stringify(scene);
+    const suffix = packed ? packedSuffix : ".json";
+    const resultKey = `${ownerPrefix(owner)}${room.id}/reconstruction-${job.id}${suffix}`;
     await update((value, target) => {
       options.signal.throwIfAborted();
       if (!job.photoIds.every((id) => target.assets.some((a) => a.id === id && a.kind === "room")))
@@ -167,7 +179,7 @@ async function settle(
           "Room photos changed during the build. Build again using the current photos.",
         );
       if (output.ply) writeObject(resultKey + ".ply", output.ply, "application/octet-stream");
-      writeObject(resultKey, data, "application/json");
+      writeObject(resultKey, data, packed ? "application/gzip" : "application/json");
       if (job.result && job.result.key !== resultKey) {
         remove(job.result.key);
         if (job.result.kind === "dense") remove(job.result.key + ".ply");

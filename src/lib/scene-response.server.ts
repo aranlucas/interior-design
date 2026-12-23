@@ -1,13 +1,12 @@
 import { setImmediate as yieldToIO } from "node:timers/promises";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
-import { pointContentType, pointFormat, unpackPoints } from "./dense-preview";
+import { packedSuffix, pointContentType, pointFormat, unpackPoints } from "./dense-preview";
 import { acceptsGzip } from "./http.server";
 import { load } from "./storage.server";
 import type { ReconstructionResult } from "./types";
 
 const decompress = promisify(gunzip);
-export const packedSuffix = "." + pointFormat + ".gz";
 
 // The caller has already checked that the current user owns this room and
 // that this is still its saved result. PLY is always the original export.

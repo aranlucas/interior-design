@@ -12,6 +12,7 @@ vi.mock("./modal-reconstruction.server", () => ({
   modalConfigured: () => true,
   runModal: vi.fn(),
 }));
+import { sceneResponse } from "./scene-response.server";
 import { runModal } from "./modal-reconstruction.server";
 import { runColmap } from "./colmap-runner.server";
 import { runAiRoomLayout } from "./ai-room-layout.server";
@@ -138,6 +139,40 @@ it("replaces the dense download and preview together only when the room save suc
   expect(await load(first.key)).toBeNull();
   expect(await load(first.key + ".ply")).toBeNull();
 });
+it("publishes large dense previews once in gzip while retaining the original PLY and JSON views", async () => {
+  const owner = "dense-readback";
+  const { room, scene } = await fixture(owner, 3);
+  const dense: ReconstructedScene = {
+    ...scene,
+    kind: "dense",
+    positions: Array.from({ length: 6_000 }, (_, i) => (i - 3_000) / 100_000),
+    colors: Array.from({ length: 6_000 }, (_, i) => i % 256),
+  };
+  const ply = new Uint8Array([112, 108, 121, 10, 1, 2, 3]);
+  vi.mocked(runModal).mockResolvedValueOnce({
+    scene: dense,
+    components: 1,
+    ply,
+    pointCount: 300_000,
+  });
+  await startReconstruction(owner, { roomId: room.id, mode: "modal" });
+  const result = await vi.waitFor(async () => {
+    const job = (await rooms(owner))[0].reconstruction!;
+    expect(job.status).toBe("succeeded");
+    return job.result!;
+  });
+  const request = new Request("https://studio.test/api/reconstruct", {
+    headers: { "Accept-Encoding": "gzip" },
+  });
+  const preview = await sceneResponse(request, result, "points-v1");
+  expect(preview.headers.get("Content-Encoding")).toBe("gzip");
+  expect(new Uint8Array(await preview.arrayBuffer())).toEqual(await load(result.key));
+  expect(await (await sceneResponse(request, result, null)).json()).toEqual(dense);
+  expect(new Uint8Array(await (await sceneResponse(request, result, "ply")).arrayBuffer())).toEqual(
+    ply,
+  );
+});
+
 it("cancels only the owner's build and recovers interrupted saved jobs", async () => {
   const owner = "reconstruction-cancel";
   const { room } = await fixture(owner);

@@ -5,7 +5,8 @@ import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { save } from "./storage.server";
 import { sceneResponse } from "./scene-response.server";
-import { unpackPoints } from "./dense-preview";
+import { packPoints, unpackPoints } from "./dense-preview";
+import type { ReconstructedScene } from "./reconstruction";
 import type { ReconstructionResult } from "./types";
 
 const folder = mkdtempSync(join(tmpdir(), "roomform-scenes-"));
@@ -24,7 +25,7 @@ const point = Buffer.concat([
   Buffer.from('{"count":1,"metadata":{"version":1,"kind":"dense","cameras":[]}}\n'),
   Buffer.from([255, 0, 0, 255, 1, 0, 255, 0, 1, 255, 0, 0, 255, 7, 128]),
 ]);
-const expected = {
+const expected: ReconstructedScene = {
   version: 1,
   kind: "dense",
   cameras: [],
@@ -44,6 +45,20 @@ beforeAll(async () => {
 afterAll(() => {
   vi.unstubAllEnvs();
   rmSync(folder, { recursive: true, force: true });
+});
+
+it("encodes a signed point in the format supported by the previous reader", () => {
+  const bytes = packPoints(expected)!;
+  expect(unpackPoints(bytes)).toEqual(expected);
+  expect(Buffer.from(bytes.subarray(bytes.indexOf(10) + 1))).toEqual(
+    point.subarray(point.indexOf(10) + 1),
+  );
+});
+
+it("keeps coordinates and colors in JSON when packing would round or wrap them", () => {
+  expect(packPoints({ ...expected, positions: [0.123456, 1, 2] })).toBeUndefined();
+  expect(packPoints({ ...expected, positions: [0, 1, 22000] })).toBeUndefined();
+  expect(packPoints({ ...expected, colors: [255, 256, 0] })).toBeUndefined();
 });
 
 it("serves a stored preview directly for gzip and supports identity without losing signed coordinates", async () => {
