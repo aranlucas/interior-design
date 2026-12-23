@@ -33,3 +33,20 @@ it("keeps points, colors and camera poses aligned when skipping a distant outlie
   expect(rgb.getZ(50)).toBe(1);
   expect(transform(new Vector3(3, 1, 4)).toArray()).toEqual([0, 0, 0]);
 });
+
+it("centres an unsorted scan on its percentile limits and preserves mid-tone sRGB", () => {
+  // The x coordinates visit 0 through 99 once each, with bounds 2 and 98
+  // after excluding the tails. Their midpoint is 50 and their span is 10 scene units.
+  const x = Array.from({ length: 100 }, (_, i) => (i * 37) % 100);
+  const { geometry, transform } = reconstructionGeometry({
+    kind: "dense",
+    version: 1,
+    positions: x.flatMap((v) => [v, 0, 1]),
+    colors: x.flatMap(() => [128, 0, 255]),
+    cameras: [],
+  });
+  expect(transform(new Vector3(50, 0, 1)).toArray()).toEqual([0, 0, 0]);
+  expect(transform(new Vector3(2, 0, 1)).x).toBeCloseTo(-5);
+  expect(transform(new Vector3(98, 0, 1)).x).toBeCloseTo(5);
+  expect(geometry.getAttribute("color").getX(0)).toBeCloseTo(0.21586, 5);
+});

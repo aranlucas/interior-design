@@ -139,3 +139,31 @@ it was 441 and 438 ms, a difference too small to draw a conclusion. The room
 still carries the design metadata for selection and filtering. The browser test
 in `tests/design-history.e2e.ts` covers jumping to the far end, tabbing from
 a focused design and selecting an older saved design.
+
+## Dense 3D viewing
+
+A synthetic room had three calibrated cameras and 200,000 coloured points on a
+wall, a floor and two side walls. Seven fresh Chromium contexts per build used a
+1300 × 900 viewport, 3× CPU slowdown, software WebGL and local networking without
+throttling. This isolates the viewer from WAN latency and reconstruction time.
+
+| Interaction                               | `d32155a` | Reused surfaces |
+| ----------------------------------------- | --------: | --------------: |
+| Open 3D to first point draw               |    294 ms |          204 ms |
+| First fill to all three textured surfaces |    265 ms |          202 ms |
+| Switch to Photo 2                         |    184 ms |            7 ms |
+| Switch back to Photo 1                    |    183 ms |            3 ms |
+| Restore fill after showing points         |    188 ms |            6 ms |
+
+These are median times from triggering each control to submitting the relevant
+WebGL draw calls. They exclude GPU completion and display scanout. To repeat,
+record `drawArrays` for the cloud and `drawElements` for the three surfaces.
+Switching to a camera outside the current three can require a new projection
+and texture upload.
+
+Each camera uses one mesh. Supporting views draw only triangles covered by the
+first three rings of depth interpolation. The selected view can draw all 16
+rings. Toggling the overlay hides and reuses up to three textures and meshes.
+Cameras outside the chosen set are evicted. In an eight-camera stress test,
+live photo textures stayed at three and navigating away released every photo
+texture and all 41 buffers allocated during the session.
