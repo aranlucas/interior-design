@@ -155,7 +155,7 @@ export async function login() {
   });
 }
 
-async function identity(req: Request): Promise<User | null> {
+async function identity(req: Request) {
   const p = await unseal(cookie(req, loginCookie));
   if (
     !p ||
@@ -163,9 +163,11 @@ async function identity(req: Request): Promise<User | null> {
     typeof p.state !== "string" ||
     typeof p.nonce !== "string"
   )
-    return null;
+    return "login_expired";
   const url = callbackUrl();
   url.search = new URL(req.url).search;
+  // A callback from an older tab must not consume the current login cookie.
+  if (url.searchParams.get("state") !== p.state) return "state_mismatch";
   const client = await config();
   const tokens = await oidc.authorizationCodeGrant(client, url, {
     pkceCodeVerifier: p.verifier,
@@ -175,12 +177,10 @@ async function identity(req: Request): Promise<User | null> {
   });
   const sub = tokens.claims()?.sub;
   const scopes = tokens.scope?.split(" ");
-  if (
-    !sub ||
-    !subjectAllowed(sub) ||
-    !["openid", "profile", "email"].every((scope) => scopes?.includes(scope))
-  )
-    return null;
+  if (!sub) return "missing_subject";
+  if (!subjectAllowed(sub)) return "account_denied";
+  if (!["openid", "profile", "email"].every((scope) => scopes?.includes(scope)))
+    return "missing_scope";
   const profile = await oidc.fetchUserInfo(client, tokens.access_token, sub);
   return {
     sub,
@@ -194,13 +194,25 @@ export async function callback(req: Request) {
     "Set-Cookie": setCookie(loginCookie, "", 0),
     "Cache-Control": "no-store",
   });
-  const denied = () =>
-    new Response(
-      "Sign-in failed or this account is not allowed. Ask the owner to check your shared Auth user ID.",
-      { status: 403, headers },
-    );
-  const profile = await identity(req).catch(() => null);
-  if (!profile) return denied();
+  function denied(reason: string) {
+    // Never log the callback URL, provider response, tokens or account details.
+    console.warn("Roomform sign-in failed", reason);
+    if (reason === "state_mismatch") headers.delete("Set-Cookie");
+    const message =
+      reason === "account_denied"
+        ? "This account is not allowed. Ask the owner to check your shared Auth user ID."
+        : reason === "login_expired" || reason === "state_mismatch"
+          ? "This sign-in attempt expired or belongs to another tab. Start again from Roomform."
+          : "Roomform could not verify your sign-in. Please try again or contact the owner.";
+    return new Response(message, { status: 403, headers });
+  }
+  const profile = await identity(req).catch((error: unknown) => {
+    if (error instanceof oidc.ResponseBodyError && error.error === "invalid_client")
+      return "invalid_client";
+    if (error instanceof oidc.ClientError) return "oidc_validation_failed";
+    return "provider_error";
+  });
+  if (typeof profile === "string") return denied(profile);
   const database = db();
   const now = Date.now();
   database.prepare("DELETE FROM roomform_sessions WHERE expires<=?").run(now);
@@ -211,7 +223,7 @@ export async function callback(req: Request) {
       .prepare("SELECT 1 FROM roomform_sessions WHERE email=? AND sub<>?")
       .get(profile.email, profile.sub)
   )
-    return denied();
+    return denied("identity_conflict");
   const token = randomBytes(32).toString("base64url");
   database
     .prepare("INSERT INTO roomform_sessions(id, sub, name, email, expires) VALUES(?,?,?,?,?)")

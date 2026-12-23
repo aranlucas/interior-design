@@ -36,9 +36,23 @@ it.each([undefined, " , ", "owner"])(
     vi.stubEnv("AUTH_ALLOWED_EMAILS", "owner@example.test");
     const response = await signIn();
     expect(response.status).toBe(403);
+    expect(await response.text()).toContain("shared Auth user ID");
     expect(response.headers.getSetCookie().join(";")).not.toContain("session_token=");
   },
 );
+
+it("keeps the newer login cookie when a stale tab returns", async () => {
+  const response = await signIn({ wrongState: true });
+  expect(response.status).toBe(403);
+  expect(response.headers.getSetCookie()).toEqual([]);
+  expect(await response.text()).toContain("Start again");
+});
+
+it("does not blame the allowlist when token verification fails", async () => {
+  const response = await signIn({ badSignature: true });
+  expect(response.status).toBe(403);
+  expect(await response.text()).toContain("could not verify");
+});
 
 it("rejects signed-out requests and disallowed pre-existing sessions", async () => {
   const { requireUser } = await import("./auth.server");
