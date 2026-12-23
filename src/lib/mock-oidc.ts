@@ -25,6 +25,8 @@ export function configureAuth() {
 export async function signIn(
   options: {
     discoveryIssuer?: string;
+    callbackIssuer?: string;
+    wrongState?: boolean;
     alg?: keyof typeof keys;
     profileSub?: string;
     claims?: Record<string, unknown>;
@@ -66,6 +68,7 @@ export async function signIn(
       case issuer + "/.well-known/openid-configuration":
         return Response.json({
           issuer: provider,
+          authorization_response_iss_parameter_supported: true,
           authorization_endpoint: issuer + "/oauth2/authorize",
           token_endpoint: issuer + "/oauth2/token",
           jwks_uri: issuer + "/jwks",
@@ -117,7 +120,11 @@ export async function signIn(
   expect(url.searchParams.get("scope")?.split(" ").sort()).toEqual(["email", "openid", "profile"]);
   const redirect = new URL(url.searchParams.get("redirect_uri")!);
   redirect.searchParams.set("code", "code");
-  redirect.searchParams.set("state", url.searchParams.get("state")!);
+  redirect.searchParams.set("iss", options.callbackIssuer ?? issuer);
+  redirect.searchParams.set(
+    "state",
+    options.wrongState ? "invalid" : url.searchParams.get("state")!,
+  );
   return callback(new Request(redirect, { headers: { cookie: cookies(start) } }));
 }
 export function cookies(response: Response) {

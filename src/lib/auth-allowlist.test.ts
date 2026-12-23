@@ -42,7 +42,11 @@ it.each([undefined, " , ", "owner"])(
 
 it("rejects signed-out requests and disallowed pre-existing sessions", async () => {
   const { requireUser } = await import("./auth.server");
-  for (const cookie of ["", "roomform_session=obsolete"]) {
+  for (const cookie of [
+    "",
+    "roomform_session=obsolete",
+    "__Secure-better-auth.session_token=obsolete",
+  ]) {
     await expect(
       requireUser(new Request("https://roomform.example", { headers: { cookie } })),
     ).rejects.toMatchObject({
@@ -55,6 +59,8 @@ it("rejects issuer substituted by discovery", async () => {
   await expect(signIn({ discoveryIssuer: "https://other.example" })).rejects.toThrow(/issuer/);
 });
 it.each([
+  ["wrong state", { wrongState: true }],
+  ["wrong callback issuer", { callbackIssuer: "https://other.example" }],
   ["wrong issuer", { claims: { iss: "https://other.example" } }],
   ["wrong audience", { claims: { aud: "other" } }],
   ["expired", { claims: { exp: 0 } }],
@@ -115,4 +121,52 @@ it("accepts the documented Railway callback", async () => {
   expect(callbackUrl().href).toBe(
     "https://roomform-production.up.railway.app/api/auth/callback/sidequest",
   );
+});
+
+it("starts production sign-in at shared Better Auth with the registered Railway callback", async () => {
+  vi.stubEnv("APP_URL", "https://roomform.up.railway.app");
+  const issuer = "https://auth.aranlucas.workers.dev/api/auth";
+  const authorize = vi.fn((url: URL) => {
+    expect(url.searchParams.get("redirect_uri")).toBe(
+      "https://roomform.up.railway.app/api/auth/callback/sidequest",
+    );
+    return Response.json({ redirect: true, url: "/auth/sign-in?sig=signed" });
+  });
+  vi.stubGlobal("fetch", async (input: URL | string) => {
+    if (String(input) === issuer + "/.well-known/openid-configuration")
+      return Response.json({
+        issuer,
+        authorization_endpoint: issuer + "/oauth2/authorize",
+        token_endpoint: issuer + "/oauth2/token",
+        userinfo_endpoint: issuer + "/oauth2/userinfo",
+        jwks_uri: issuer + "/jwks",
+        id_token_signing_alg_values_supported: ["RS256"],
+      });
+    const url = new URL(input);
+    if (url.origin + url.pathname === issuer + "/oauth2/authorize") return authorize(url);
+    throw new Error("Unexpected provider request");
+  });
+  const { login } = await import("./auth.server");
+  const response = await login();
+  expect(authorize).toHaveBeenCalledOnce();
+  expect(response.status).toBe(302);
+  expect(response.headers.get("location")).toBe(
+    "https://auth.aranlucas.workers.dev/auth/sign-in?sig=signed",
+  );
+});
+
+it("keeps independent sessions for the same shared identity and revokes only the signed-out browser", async () => {
+  const first = await signedRequest("Owner");
+  const second = await signedRequest("Owner");
+  const { user, logout } = await import("./auth.server");
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Provider offline")));
+  await logout(
+    new Request(first, {
+      method: "POST",
+      headers: { cookie: first.headers.get("cookie")!, origin: new URL(first.url).origin },
+    }),
+  );
+  expect(await user(first)).toBeNull();
+  expect(await user(second)).toMatchObject({ sub: "Owner" });
+  expect(fetch).not.toHaveBeenCalled();
 });

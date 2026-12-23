@@ -57,9 +57,12 @@ describe("private studio", () => {
     expect(await user(request)).toMatchObject({ sub: "a", name: "Designer One" });
     const cookie = request.headers.get("cookie")!.replace(/session_token=./, "session_token=xx");
     expect(await user(new Request(request, { headers: { cookie } }))).toBeNull();
-    const { db } = await import("./storage.server");
-    db().exec("UPDATE session SET expiresAt='2000-01-01T00:00:00.000Z'");
-    expect(await user(request)).toBeNull();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    try {
+      expect(await user(request)).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
     expect(await user(new Request("http://localhost"))).toBeNull();
   });
   it("switches directives per design mode", () => {
