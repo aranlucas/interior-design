@@ -312,12 +312,10 @@ it("ignores the base photo in freestyle mode", async () => {
   const design = (await s.rooms(owner))[0].designs[0];
   expect(design.baseId).toBe("");
   expect(design.mode).toBe("freestyle");
-  const call = vi.mocked(generateImage).mock.calls.at(-1)![0] as {
-    size: string;
-    prompt: { images: unknown[] };
-  };
+  const call = vi.mocked(generateImage).mock.calls.at(-1)![0];
   expect(call.size).toBe("1024x1536");
-  expect(call.prompt.images).toHaveLength(0);
+  // A text-only prompt: no base photo, and no empty image list that would select an edit.
+  expect(call.prompt).toEqual(expect.any(String));
   s.releaseGeneration(owner);
 });
 

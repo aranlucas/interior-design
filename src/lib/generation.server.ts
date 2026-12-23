@@ -259,7 +259,8 @@ export async function startGeneration(owner: string, raw: z.input<typeof designI
             () =>
               generateImage({
                 model: provider.image(requestModel(model)),
-                prompt: { text: prompt, images },
+                // Even an empty image list selects the edit endpoint, which needs an input image.
+                prompt: images.length ? { text: prompt, images } : prompt,
                 size,
                 providerOptions: { openai: { quality: settings.quality, outputFormat: "png" } },
                 n: 1,

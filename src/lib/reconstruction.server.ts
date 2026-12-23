@@ -154,7 +154,7 @@ async function settle(
       job.mode === "ai-layout"
         ? await runAiRoomLayout(options)
         : job.mode === "modal"
-          ? await runModal(options)
+          ? await runModal({ ...options, requestId: job.id })
           : await runColmap(options);
     const { scene, components, packed: prepared } = output;
     options.signal.throwIfAborted();

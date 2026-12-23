@@ -99,12 +99,36 @@ export function densePreview(
   return { scene: { ...scene, positions, colors }, packed: null, components, ply, pointCount };
 }
 
+// The fixed messages that scripts/gpu/dense.py raises, and the only worker text we act on.
+const workerCauses = [
+  ["Could not align the photos.", "alignment"],
+  ["Dense reconstruction needs at least three aligned views.", "alignment"],
+  ["No consistent depth estimates across the photos.", "depth"],
+  ["Invalid photo batch", "invalid-input"],
+  ["Invalid image type", "invalid-input"],
+] as const;
+
+/**
+ * Names a failure without its message: remote exceptions can contain private server details.
+ * Modal reports a worker exception as "Remote error: RuntimeError('…')"; only the type is kept.
+ */
+function describeFailure(error: unknown) {
+  const type = error instanceof Error ? error.name : "UnknownError";
+  if (!(error instanceof RemoteError)) return { cause: "unknown", type };
+  const known = workerCauses.find(([message]) => error.message.includes(message));
+  return {
+    cause: known?.[1] ?? "worker",
+    type: /^Remote error: ([A-Za-z_]\w{0,79})\(/.exec(error.message)?.[1] ?? type,
+  };
+}
+
 export async function runModal({
+  requestId,
   photos,
   loadPhoto,
   progress,
   signal,
-}: Parameters<typeof runColmap>[0]) {
+}: Parameters<typeof runColmap>[0] & { requestId: string }) {
   const inputs: [string, Uint8Array][] = [];
   for (const photo of photos) {
     signal.throwIfAborted();
@@ -117,10 +141,15 @@ export async function runModal({
     tokenId: ENV.MODAL_TOKEN_ID || undefined,
     tokenSecret: ENV.MODAL_TOKEN_SECRET || undefined,
   });
+  let stage = "connect";
+  let callId: string | undefined;
   try {
     const worker = await client.functions.fromName("roomform-dense", "reconstruct");
     signal.throwIfAborted();
+    stage = "submit";
     const call = await worker.spawn([inputs]);
+    callId = call.functionCallId;
+    stage = "worker";
     let onAbort!: () => void;
     const aborted = new Promise<never>((_, reject) => {
       onAbort = () => reject(signal.reason);
@@ -132,6 +161,7 @@ export async function runModal({
       signal.addEventListener("abort", onAbort, { once: true });
       const value = await Promise.race([call.get({ timeoutMs: 11 * 60_000 }), aborted]);
       signal.throwIfAborted();
+      stage = "preview";
       await progress("Preparing the dense 3D preview");
       return densePreview(
         value,
@@ -144,27 +174,21 @@ export async function runModal({
       signal.removeEventListener("abort", onAbort);
     }
   } catch (error) {
+    const { cause, type } = describeFailure(error);
+    // One line per failure. callId finds the run, with its full error, in the Modal dashboard.
     console.error(
       "Modal reconstruction failed",
-      error instanceof Error ? error.name : "UnknownError",
+      JSON.stringify({ requestId, callId, stage, cause, type }),
     );
-    // Match only known failures from scripts/gpu/dense.py. Remote exceptions can
-    // contain private server details and must never be shown verbatim.
-    if (error instanceof RemoteError) {
-      if (
-        error.message.includes("Could not align the photos.") ||
-        error.message.includes("Dense reconstruction needs at least three aligned views.")
-      ) {
-        throw new Error(
-          "Modal could not align at least three photos. Try views taken a step apart, keeping the same details visible in each. If you can’t take more photos, use AI-assisted layout.",
-        );
-      }
-      if (error.message.includes("No consistent depth estimates across the photos.")) {
-        throw new Error(
-          "The photos aligned, but Modal could not estimate depth. Move sideways between shots while keeping the same details in view.",
-        );
-      }
-    }
+    // Give capture advice only when the worker named that cause.
+    if (cause === "alignment")
+      throw new Error(
+        "Modal could not align at least three photos. Try views taken a step apart, keeping the same details visible in each. If you can’t take more photos, use AI-assisted layout.",
+      );
+    if (cause === "depth")
+      throw new Error(
+        "The photos aligned, but Modal could not estimate depth. Move sideways between shots while keeping the same details in view.",
+      );
     throw new Error("Modal could not finish the build. Try again or contact the server operator.");
   } finally {
     client.close();
