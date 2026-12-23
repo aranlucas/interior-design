@@ -34,6 +34,24 @@ Normal tests mock reconstruction jobs. To exercise the real engine with overlapp
 ROOMFORM_COLMAP_TEST_IMAGES=/absolute/path/to/photos npx vitest run src/lib/colmap-runner.integration.test.ts
 ```
 
+If Homebrew COLMAP aborts during matching with a FAISS `inverted_list_context` error, set `COLMAP_BIN="$PWD/scripts/colmap-brute-force.sh"` for the test or local server. The wrapper selects COLMAP’s slower, more memory-intensive CPU brute-force matcher. It requires `colmap` on your PATH.
+
+### Optional GPU jobs on Modal
+
+Run these from the project root with uv and an authenticated Modal profile. If needed, sign in with `uvx --python 3.11 modal@1.7.1 token new`. Each command starts one temporary job with a single GPU (L4, A10G or L40S), an eight-minute function timeout and no configured retries. Jobs consume workspace credits and can incur charges once credits run out. Neither the app nor CI runs these commands automatically.
+
+```bash
+# Render six views of a synthetic living room with Blender Cycles.
+uvx --python 3.11 modal@1.7.1 run scripts/gpu/render.py
+
+# Recover camera poses and fuse multi-view depth estimates into .data/room.ply.
+uvx --python 3.11 modal@1.7.1 run scripts/gpu/dense.py
+```
+
+The renderer requires an empty output folder. Use `--folder` to choose a different one for subsequent runs. By default it writes `.data/sample-room/view-1.jpeg` through `view-6.jpeg`. Upload these to a Roomform room or set `ROOMFORM_COLMAP_TEST_IMAGES="$PWD/.data/sample-room"` for the integration test above. The dense job uploads the images in that directory to Modal. To process other photos, pass `--folder /path/to/photos --output .data/another-room.ply` after `dense.py`. Use a dedicated directory with 3–12 overlapping JPEG, PNG or WebP files totaling at most 32 MiB. All matching files, including embedded metadata, are sent. Existing output files are preserved.
+
+Open the colored PLY point cloud in a viewer such as MeshLab. It has no physical scale and can have gaps on smooth or occluded surfaces. The web app continues to use its local sparse reconstruction workflow.
+
 ## Railway
 
 Railway sets `ROOMFORM_LOCAL=true` only for the production build so Vite can bundle without resolving runtime credentials. Never set it as a service variable. At startup, `npm start` validates the runtime configuration through Varlock. Before deploying, supply `BITWARDEN_ACCESS_TOKEN`, `AUTH_CLIENT_ID`, `ALLOWED_USER_SUBS`, and `APP_URL` (see [Authentication](#authentication)).
