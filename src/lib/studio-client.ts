@@ -1,7 +1,7 @@
 import type { User } from "./types";
 import { designModes, peopleOptions, lightingOptions, orientations } from "./design-options";
 export type Session = {
-  user: User | null;
+  user: Pick<User, "name"> | null;
   local: boolean;
   authConfigured: boolean;
   generationConfigured: boolean;

@@ -11,7 +11,7 @@ import { renderToString } from "react-dom/server";
 import { createElement } from "react";
 import { DbProvider, HydrationBoundary, useLiveQuery } from "@tanstack/react-db";
 import { createStudioData, preloadStudio, studioRoomsQuery } from "./studio-data";
-import { readStudio, readStudioRoom } from "./studio-bootstrap.server";
+import { browserSession, readStudio, readStudioRoom } from "./studio-bootstrap.server";
 import { configureAuth, signedRequest } from "./mock-oidc";
 import * as storage from "./storage.server";
 import { saveRooms } from "./storage.server";
@@ -73,6 +73,9 @@ it("isolates concurrent authenticated requests and hydrates each user's first re
   expect(requests[0].data.db).not.toBe(requests[1].data.db);
   for (const { sub, client, data, state } of requests) {
     expect(client.getQueryData(studioKeys.session())).toMatchObject({ user: { sub } });
+    expect(browserSession(client.getQueryData(studioKeys.session())!).user).toEqual({
+      name: "Designer One",
+    });
     expect(Array.from(data.summaries.values()).map((r) => r.id)).toEqual([`${sub}-room`]);
     const browser = createStudioData(new QueryClient());
     const html = renderToString(
@@ -88,6 +91,13 @@ it("isolates concurrent authenticated requests and hydrates each user's first re
     await data.db.cleanup();
     client.clear();
   }
+});
+it("keeps the owner's subject out of both generation polling responses", () => {
+  const job = storage.createJob("poll-owner", "living-room");
+  expect(job).not.toHaveProperty("owner");
+  expect(storage.getJob("poll-owner")).toEqual(job);
+  expect(storage.getJob("poll-owner", job.id)).toEqual(job);
+  expect(storage.getJob("bob", job.id)).toBeUndefined();
 });
 it("keeps the local dev auth bypass working", async () => {
   vi.stubEnv("ROOMFORM_LOCAL", "true");
@@ -174,7 +184,7 @@ it("server-renders a room deep link with a room-specific cache and returns 404 f
   const full = { ...room("deep-link"), notes: "Deep-link brief", measurements: "4 x 3 m" };
   vi.mocked(getStudioBootstrap).mockResolvedValue({
     session: {
-      user: { sub: "route-owner", name: "Owner" },
+      user: { name: "Owner" },
       local: false,
       authConfigured: true,
       generationConfigured: false,

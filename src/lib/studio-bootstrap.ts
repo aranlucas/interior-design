@@ -1,10 +1,16 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
-import { readStudio, readStudioRooms, readStudioRoom } from "./studio-bootstrap.server";
+import {
+  browserSession,
+  readStudio,
+  readStudioRooms,
+  readStudioRoom,
+} from "./studio-bootstrap.server";
 
 export const getStudioBootstrap = createServerFn({ method: "GET" }).handler(async () => {
   setResponseHeader("Cache-Control", "private, no-store");
-  return readStudio(getRequest());
+  const { session, rooms } = await readStudio(getRequest());
+  return { session: browserSession(session), rooms };
 });
 
 export const getStudioRooms = createServerFn({ method: "GET" }).handler(async () => {

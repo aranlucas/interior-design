@@ -343,15 +343,18 @@ export function spendSince(owner: string, since: number) {
   return Number(row?.total ?? 0);
 }
 
+// Job responses go straight to the browser. The owner is only a lookup key.
+const jobFields = "id, roomId, status, error, designId, createdAt, updatedAt";
+
 export function createJob(owner: string, roomId: string): GenerationJob {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  db()
+  return db()
     .prepare(
-      "INSERT INTO generation_jobs (id,owner,roomId,status,createdAt,updatedAt) VALUES (?,?,?,'running',?,?)",
+      `INSERT INTO generation_jobs (id,owner,roomId,status,createdAt,updatedAt)
+       VALUES (?,?,?,'running',?,?) RETURNING ${jobFields}`,
     )
-    .run(id, owner, roomId, now, now);
-  return getJob(owner, id)!;
+    .get(id, owner, roomId, now, now) as GenerationJob;
 }
 export function finishJob(
   owner: string,
@@ -374,10 +377,12 @@ export function finishJob(
 export function getJob(owner: string, id?: string): GenerationJob | undefined {
   const connection = db();
   const row = id
-    ? connection.prepare("SELECT * FROM generation_jobs WHERE owner=? AND id=?").get(owner, id)
+    ? connection
+        .prepare(`SELECT ${jobFields} FROM generation_jobs WHERE owner=? AND id=?`)
+        .get(owner, id)
     : connection
         .prepare(
-          "SELECT * FROM generation_jobs WHERE owner=? ORDER BY createdAt DESC, rowid DESC LIMIT 1",
+          `SELECT ${jobFields} FROM generation_jobs WHERE owner=? ORDER BY createdAt DESC, rowid DESC LIMIT 1`,
         )
         .get(owner);
   return row as GenerationJob | undefined;
