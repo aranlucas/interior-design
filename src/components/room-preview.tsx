@@ -185,8 +185,9 @@ function BuildControls({
       </div>
       {mode === "modal" && (
         <p className="room-help">
-          Build a dense point cloud from 3–12 overlapping views. This sends your room photos to
-          Modal and uses workspace credits. Charges may apply.
+          Build a dense point cloud from 3–12 photos. Take a step between shots and keep most of the
+          previous view in frame. This sends your room photos to Modal and uses workspace credits.
+          Charges may apply.
         </p>
       )}
       {mode === "ai-layout" && (
