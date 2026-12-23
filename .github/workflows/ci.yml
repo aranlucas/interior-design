@@ -25,7 +25,7 @@ jobs:
       - run: npm run fmt:check
       - name: Verify Railway builds the server without runtime credentials
         run: |
-          command=$(jq -er '.build.buildCommand' railway.json)
+          command=$(node -p "require('./.railway/railway.ts').buildCommand")
           bash -ec "$command"
           test -s .output/server/index.mjs
       - name: Smoke test the Railway server and production auth boundary

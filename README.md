@@ -1,6 +1,6 @@
 # Roomform
 
-An interior design studio built with TanStack Start + Router, React, Vercel AI SDK, and direct OpenAI image editing. It runs as one Node service with SQLite on a persistent volume, and a Railway configuration is included. The live service runs at [roomform.up.railway.app](https://roomform.up.railway.app).
+An interior design studio built with TanStack Start + Router, React, Vercel AI SDK, and direct OpenAI image editing. [Roomform](https://roomform.up.railway.app) runs as one Railway service with SQLite on a persistent volume.
 
 Create a room, upload listing/camera photos, collect product photos or IKEA links, select references, and generate or refine a photorealistic visualization — from photos, a 3D guide, or freestyle with no photo at all. Original architecture remains the prompt's authority. Results include history, downloads, brush edits, before/after videos and a before/after slider.
 
@@ -70,9 +70,13 @@ Open the colored PLY point cloud in a viewer such as MeshLab. It has no physical
 
 ## Railway
 
+The `roomform` service in the `roomform-storage` project deploys from `main`. To change infrastructure, link the production environment with `railway link -p roomform-storage -e production -s roomform`, edit `.railway/railway.ts`, and review `railway config plan --verbose` before running `railway config apply`. Keep the existing `roomform-sqlite` volume mounted at `/data`. Railway manages runtime variables separately. Rotate both Modal variables together before the deployment credential expires.
+
+After deployment, verify `https://roomform.up.railway.app/api/health` returns 200, unsigned requests to `/api/reconstruct` return 401 and the sign-in redirect uses the registered callback below.
+
 CI boots the bundled server with temporary local configuration and production mode, checks the health endpoint, and confirms anonymous reconstruction requests return 401. Railway sets `ROOMFORM_LOCAL=true` only for the production build so Vite can bundle without resolving runtime credentials. Never set it as a service variable. At startup, `npm start` validates the runtime configuration through Varlock. Before deploying, supply `BITWARDEN_ACCESS_TOKEN`, `AUTH_CLIENT_ID`, `ALLOWED_USER_SUBS`, and `APP_URL` (see [Authentication](#authentication)).
 
-Mount a persistent volume at `/data`, set `DATA_DIR=/data`, and use one replica. `railway.json` configures build/start and health checks. The app uses SQLite WAL and short synchronous transactions for room changes; image generation happens outside those transactions. Back up the persistent volume before migrating or removing it. Images live as SQLite blobs. Memory-heavy generation, brush edits, and reconstruction share one server-wide processing slot. Image inputs have a 32 MB aggregate budget checked from SQLite blob lengths before loading. Variations use serial single-image provider calls and are saved one at a time. See the [memory investigation](docs/image-memory-investigation.md) for evidence and remaining limits; the former production service had a 1 GB ceiling, and 500 MB is not a supported capacity claim.
+Mount a persistent volume at `/data`, set `DATA_DIR=/data`, and use one replica. The service configuration lives in [`.railway/railway.ts`](.railway/railway.ts). The app uses SQLite WAL and short synchronous transactions for room changes; image generation happens outside those transactions. Back up the persistent volume before migrating or removing it. Images live as SQLite blobs. Memory-heavy generation, brush edits, and reconstruction share one server-wide processing slot. Image inputs have a 32 MB aggregate budget checked from SQLite blob lengths before loading. Variations use serial single-image provider calls and are saved one at a time. See the [memory investigation](docs/image-memory-investigation.md) for evidence and remaining limits; the former production service had a 1 GB ceiling, and 500 MB is not a supported capacity claim.
 
 ## Authentication
 

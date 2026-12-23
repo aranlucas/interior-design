@@ -52,6 +52,7 @@
     "e2e": "0.26.1",
     "oxfmt": "0.84.0",
     "oxlint": "1.99.0",
+    "railway": "^3.26.0",
     "typescript": "latest",
     "vite": "latest",
     "vitest": "latest"
