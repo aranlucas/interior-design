@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { roomSurfaces } from "./room-model";
-import { assetUrl, type Asset, type RoomModel } from "./types";
+import type { Asset, RoomModel } from "./types";
+import { roomTexture } from "./room-texture";
 
 export function createManualRoom(
   render: () => void,
@@ -51,7 +52,6 @@ export function createManualRoom(
   }
 
   // Each distinct photo gets one texture, even if assigned to several walls.
-  const loader = new THREE.TextureLoader();
   const textures = new Map<string, THREE.Texture>();
   const failed = new Set<string>();
   function applyPhotos() {
@@ -83,19 +83,10 @@ export function createManualRoom(
     }
     for (const { key } of walls) {
       if (!key || textures.has(key)) continue;
-      const texture = loader.load(
-        assetUrl(key),
-        () => {
-          if (textures.get(key) === texture) applyPhotos();
-        },
-        undefined,
-        () => {
-          if (textures.get(key) !== texture) return;
-          failed.add(key);
-          setTextureError(true);
-        },
-      );
-      texture.colorSpace = THREE.SRGBColorSpace;
+      const texture = roomTexture(key, applyPhotos, () => {
+        failed.add(key);
+        setTextureError(true);
+      });
       texture.anisotropy = anisotropy;
       textures.set(key, texture);
     }

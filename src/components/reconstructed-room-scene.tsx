@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { roomSurface } from "../lib/room-surface";
-import { assetUrl, type Asset } from "../lib/types";
+import { surfaceProjector } from "../lib/surface-projector";
+import { roomTexture } from "../lib/room-texture";
+import type { Asset } from "../lib/types";
 import type { ReconstructedScene } from "../lib/reconstruction";
 import { reconstructionGeometry } from "../lib/reconstruction-geometry";
 
@@ -51,7 +52,7 @@ export default function ReconstructedRoomScene({
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
     const controls = new OrbitControls(camera, renderer.domElement);
-    const { render, cancel } = sceneRender(() => renderer.render(scene, camera));
+    const { render, renderPartial, cancel } = sceneRender(() => renderer.render(scene, camera));
     controls.addEventListener("change", render);
     const { geometry, upright, transform } = reconstructionGeometry(data);
     const material = new THREE.PointsMaterial({
@@ -106,6 +107,7 @@ export default function ReconstructedRoomScene({
     let selected = 0,
       enabled = false;
     const surfaces = new Map<number, ReturnType<typeof createSurface>>();
+    let projector: ReturnType<typeof surfaceProjector> | undefined;
     function disposeSurface(index: number) {
       const entry = surfaces.get(index);
       if (!entry) return;
@@ -117,33 +119,58 @@ export default function ReconstructedRoomScene({
       mesh.material.dispose();
     }
     function createSurface(index: number) {
-      const { position, rotation, pose } = recovered[index];
-      const texture = new THREE.TextureLoader().load(
-        assetUrl(keys[index]!),
-        () => {
-          if (surfaces.get(index)?.mesh !== mesh) return;
-          scene.add(mesh);
-          if (mesh.visible) render();
+      // The texture and the projection can finish in either order.
+      function ready() {
+        if (surfaces.get(index) !== entry || !texture.image || entry.supportCount === undefined)
+          return;
+        scene.add(mesh);
+        if (!mesh.visible) return;
+        if ([...surfaces.values()].every((item) => item.mesh.parent)) render();
+        else renderPartial();
+      }
+      const texture = roomTexture(
+        keys[index]!,
+        (photo) => {
+          if (mesh.visible) renderer.initTexture(photo);
+          ready();
         },
-        undefined,
         () => {
-          if (surfaces.get(index)?.mesh !== mesh) return;
           disposeSurface(index);
           if (index === selected) setFillError(true);
         },
-      );
-      texture.colorSpace = THREE.SRGBColorSpace;
-      const surface = roomSurface(
-        geometry.getAttribute("position") as THREE.BufferAttribute,
-        position,
-        rotation,
-        pose,
+        index === selected ? "high" : "low",
       );
       const mesh = new THREE.Mesh(
-        surface.geometry,
+        new THREE.BufferGeometry(),
         new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide }),
       );
-      return { mesh, supportCount: surface.supportCount };
+      const entry: { mesh: typeof mesh; ready: () => void; supportCount?: number } = {
+        mesh,
+        ready,
+      };
+      return entry;
+    }
+    function prepareSurfaces(indices: number[]) {
+      projector ??= surfaceProjector(
+        geometry.getAttribute("position").array as Float32Array,
+        recovered.map(({ position, rotation, pose }) => ({
+          ...pose,
+          position: position.toArray(),
+          rotation: rotation.toArray(),
+        })),
+        (index, { vertices, uv, indices, supportCount }) => {
+          const surface = surfaces.get(index);
+          if (!surface) return;
+          const target = surface.mesh.geometry;
+          target.setAttribute("position", new THREE.BufferAttribute(vertices, 3));
+          target.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+          target.setIndex(new THREE.BufferAttribute(indices, 1));
+          target.setDrawRange(0, index === selected ? Infinity : supportCount);
+          surface.supportCount = supportCount;
+          surface.ready();
+        },
+      );
+      projector.request(indices);
     }
     function fill(active: boolean) {
       enabled = active;
@@ -152,6 +179,7 @@ export default function ReconstructedRoomScene({
       // point cloud again first can block that frame on slower GPUs.
       if (surfaces.size) render();
       if (!active || !keys[selected]) {
+        projector?.request([]);
         for (const { mesh } of surfaces.values()) mesh.visible = false;
         if (active) setFillError(true);
         return;
@@ -179,8 +207,13 @@ export default function ReconstructedRoomScene({
         }
         surface.mesh.visible = true;
         surface.mesh.renderOrder = order + 1;
-        surface.mesh.geometry.setDrawRange(0, index === selected ? Infinity : surface.supportCount);
+        if (surface.supportCount !== undefined)
+          surface.mesh.geometry.setDrawRange(
+            0,
+            index === selected ? Infinity : surface.supportCount,
+          );
       }
+      prepareSurfaces(views.filter((index) => surfaces.get(index)?.supportCount === undefined));
     }
     function photo(index: number) {
       const recoveredCamera = recovered[index];
@@ -222,6 +255,7 @@ export default function ReconstructedRoomScene({
       observer.disconnect();
       controls.removeEventListener("change", render);
       controls.dispose();
+      projector?.dispose();
       for (const index of surfaces.keys()) disposeSurface(index);
       cancel();
       geometry.dispose();
