@@ -26,6 +26,57 @@ export async function handle(work: () => Promise<Response>) {
   }
 }
 
+// Let an image finish in a short burst, but yield between chunks for
+// autosaves. Only streams asking for data have a turn, so a stalled client
+// cannot hold up the queue. Rotate after 2 MiB for large files.
+const chunkSize = 64 * 1024;
+const waiting = new Map<symbol, () => void>();
+let preferred: symbol | undefined;
+let remaining = 0;
+
+function nextChunk() {
+  if (!preferred || !remaining || !waiting.has(preferred)) {
+    preferred = waiting.keys().next().value;
+    remaining = 32;
+  }
+  if (!preferred) return;
+  const ready = waiting.get(preferred)!;
+  waiting.delete(preferred);
+  remaining--;
+  ready();
+  setImmediate(nextChunk);
+}
+
+function waitForChunk(id: symbol) {
+  return new Promise<void>((ready) => {
+    if (!preferred && !waiting.size) setImmediate(nextChunk);
+    waiting.set(id, ready);
+  });
+}
+
+// Yield slices under backpressure, without copying a whole image or scene into a
+// second buffer or making the HTTP server flush a multi-MB body at once.
+export function storedResponse(bytes: Uint8Array, init: HeadersInit) {
+  const headers = new Headers(init);
+  headers.set("Content-Length", String(bytes.byteLength));
+  if (bytes.byteLength <= chunkSize)
+    return new Response(bytes as Uint8Array<ArrayBuffer>, { headers });
+  const id = Symbol();
+  let offset = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const end = Math.min(bytes.length, offset + chunkSize);
+      controller.enqueue(bytes.subarray(offset, end));
+      offset = end;
+      if (offset === bytes.length) return controller.close();
+      // Response middleware scans each chunk synchronously. Allow other
+      // requests to run even when a fast socket never applies backpressure.
+      return waitForChunk(id);
+    },
+  });
+  return new Response(stream, { headers });
+}
+
 // New studio clients merge changed fields into the active room. Older clients
 // still expect the complete design history on every successful mutation.
 export function changeOnly(request: Request) {

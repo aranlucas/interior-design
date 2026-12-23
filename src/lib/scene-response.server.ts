@@ -1,8 +1,7 @@
-import { setImmediate as yieldToIO } from "node:timers/promises";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import { packedSuffix, pointContentType, pointFormat, unpackPoints } from "./dense-preview";
-import { acceptsGzip } from "./http.server";
+import { acceptsGzip, storedResponse } from "./http.server";
 import { load } from "./storage.server";
 import type { ReconstructionResult } from "./types";
 
@@ -23,8 +22,7 @@ export async function sceneResponse(
   const headers = new Headers({ "Cache-Control": "private, no-store" });
   const respond = (bytes: Uint8Array, type: string) => {
     headers.set("Content-Type", type);
-    headers.set("Content-Length", String(bytes.byteLength));
-    return new Response(streamBytes(bytes), { headers });
+    return storedResponse(bytes, headers);
   };
   if (download) {
     headers.set("Content-Disposition", 'attachment; filename="room.ply"');
@@ -39,21 +37,4 @@ export async function sceneResponse(
   if (!acceptsGzip(request)) return respond(await decompress(stored), pointContentType);
   headers.set("Content-Encoding", "gzip");
   return respond(stored, pointContentType);
-}
-
-// Yield slices under backpressure, without copying a whole cloud into a
-// second buffer or making the HTTP server flush a multi-MB body at once.
-function streamBytes(bytes: Uint8Array) {
-  let offset = 0;
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      const end = Math.min(bytes.length, offset + 64 * 1024);
-      controller.enqueue(bytes.subarray(offset, end));
-      offset = end;
-      if (offset === bytes.length) return controller.close();
-      // Response middleware scans each chunk synchronously. Allow other
-      // requests to run even when a fast socket never applies backpressure.
-      await yieldToIO();
-    },
-  });
 }
