@@ -243,6 +243,28 @@ The CPU tests in `scripts/gpu/test_dense.py` check known depth for close
 views and for views that only overlap through the middle camera. They run
 without a Modal token or a GPU.
 
+## Autosaves during photo downloads
+
+The server sends large media in 64 KiB chunks. It yields to other requests
+after each chunk and gives a ready download up to 2 MiB at a time. Pausing a
+reader releases its turn. The server still checks the signed-in owner, loads
+the original SQLite object and preserves private immutable caching.
+
+For a local production test, load four distinct JPEG keys at once. Each held
+1,264,107 bytes. Send a growing draft to the same room four milliseconds
+later, verify the saved text and compare the downloaded bytes with the source.
+Across 21 warm requests per build, median time for that save went from 41.8 ms
+on `5cdfb2e` to 2.2 ms. The downloads finished together in 45.9 and 47.8 ms,
+respectively. These are API timings and exclude the draft debounce.
+
+In Chromium with 3× CPU slowdown and no network throttle, the first image
+decoded in 31 ms before and 38 ms after. All four finished in 82 and 80 ms.
+The concurrent browser save went from 51 to 6 ms. These are medians of five
+baseline and nine updated runs. On the startup profile's throttled connection
+with a draft sent after 65 ms, both builds took about 3.23 seconds for the
+images and 49 ms to save across five runs each. Slow connections still spend
+most of their time transferring the same original files.
+
 ## Multi-photo uploads
 
 With six 4000 × 3000 JPEGs, preparation now runs one photo ahead of the

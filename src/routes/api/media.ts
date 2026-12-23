@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { requireUser, sameOrigin } from "../../lib/auth.server";
 import { load, ownerPrefix } from "../../lib/storage.server";
-import { handle } from "../../lib/http.server";
+import { handle, storedResponse } from "../../lib/http.server";
 import { saveAssetPreview, previewBytes } from "../../lib/room-actions.server";
 import { uuid } from "../../lib/validation";
 export const Route = createFileRoute("/api/media")({
@@ -32,16 +32,14 @@ export const Route = createFileRoute("/api/media")({
             return new Response("Not found", { status: 404 });
           const bytes = await load(key);
           if (!bytes) return new Response("Not found", { status: 404 });
-          return new Response(bytes as Uint8Array<ArrayBuffer>, {
-            headers: {
-              "Content-Type": key.endsWith("-layout.json")
-                ? "application/json"
-                : key.endsWith("-prompt.txt")
-                  ? "text/plain; charset=utf-8"
-                  : `image/${key.split(".").pop()}`,
-              "Cache-Control": "private, max-age=31536000, immutable",
-              "X-Content-Type-Options": "nosniff",
-            },
+          return storedResponse(bytes, {
+            "Content-Type": key.endsWith("-layout.json")
+              ? "application/json"
+              : key.endsWith("-prompt.txt")
+                ? "text/plain; charset=utf-8"
+                : `image/${key.split(".").pop()}`,
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
           });
         }),
     },
