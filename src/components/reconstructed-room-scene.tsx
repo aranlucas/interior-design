@@ -105,24 +105,55 @@ export default function ReconstructedRoomScene({
     const keys: (string | null)[] = JSON.parse(sourceKeys);
     let selected = 0,
       enabled = false;
-    const surfaces = new Set<THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>>();
-    function clearSurface() {
-      for (const surface of surfaces) {
-        scene.remove(surface);
-        surface.geometry.dispose();
-        surface.material.map?.dispose();
-        surface.material.dispose();
-      }
-      surfaces.clear();
+    const surfaces = new Map<number, ReturnType<typeof createSurface>>();
+    function disposeSurface(index: number) {
+      const entry = surfaces.get(index);
+      if (!entry) return;
+      surfaces.delete(index);
+      const { mesh } = entry;
+      scene.remove(mesh);
+      mesh.geometry.dispose();
+      mesh.material.map?.dispose();
+      mesh.material.dispose();
+    }
+    function createSurface(index: number) {
+      const { position, rotation, pose } = recovered[index];
+      const texture = new THREE.TextureLoader().load(
+        assetUrl(keys[index]!),
+        () => {
+          if (surfaces.get(index)?.mesh !== mesh) return;
+          scene.add(mesh);
+          if (mesh.visible) render();
+        },
+        undefined,
+        () => {
+          if (surfaces.get(index)?.mesh !== mesh) return;
+          disposeSurface(index);
+          if (index === selected) setFillError(true);
+        },
+      );
+      texture.colorSpace = THREE.SRGBColorSpace;
+      const surface = roomSurface(
+        geometry.getAttribute("position") as THREE.BufferAttribute,
+        position,
+        rotation,
+        pose,
+      );
+      const mesh = new THREE.Mesh(
+        surface.geometry,
+        new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide }),
+      );
+      return { mesh, supportCount: surface.supportCount };
     }
     function fill(active: boolean) {
       enabled = active;
-      clearSurface();
       setFillError(false);
-      render();
-      if (!active) return;
-      if (!keys[selected]) {
-        setFillError(true);
+      // New textures request their own frame on load. Drawing the same
+      // point cloud again first can block that frame on slower GPUs.
+      if (surfaces.size) render();
+      if (!active || !keys[selected]) {
+        for (const { mesh } of surfaces.values()) mesh.visible = false;
+        if (active) setFillError(true);
         return;
       }
       // Limit texture memory to the selected camera and the two most separated
@@ -137,34 +168,18 @@ export default function ReconstructedRoomScene({
         candidates.sort((a, b) => separation(b) - separation(a));
         views.push(candidates.shift()!);
       }
-      for (const index of views) {
-        const { position, rotation, pose } = recovered[index];
-        const texture = new THREE.TextureLoader().load(
-          assetUrl(keys[index]!),
-          () => {
-            if (!surfaces.has(surface)) return;
-            scene.add(surface);
-            render();
-          },
-          undefined,
-          () => {
-            if (surfaces.has(surface) && index === selected) setFillError(true);
-          },
-        );
-        texture.colorSpace = THREE.SRGBColorSpace;
-        const surface = new THREE.Mesh(
-          roomSurface(
-            geometry.getAttribute("position") as THREE.BufferAttribute,
-            position,
-            rotation,
-            pose,
-            // Avoid projecting distant textures across occlusions in supporting views.
-            index === selected ? 16 : 3,
-          ),
-          new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide }),
-        );
-        surface.renderOrder = index === selected ? 1 : 2;
-        surfaces.add(surface);
+      for (const index of surfaces.keys()) {
+        if (!views.includes(index)) disposeSurface(index);
+      }
+      for (const [order, index] of views.entries()) {
+        let surface = surfaces.get(index);
+        if (!surface) {
+          surface = createSurface(index);
+          surfaces.set(index, surface);
+        }
+        surface.mesh.visible = true;
+        surface.mesh.renderOrder = order + 1;
+        surface.mesh.geometry.setDrawRange(0, index === selected ? Infinity : surface.supportCount);
       }
     }
     function photo(index: number) {
@@ -207,7 +222,7 @@ export default function ReconstructedRoomScene({
       observer.disconnect();
       controls.removeEventListener("change", render);
       controls.dispose();
-      clearSurface();
+      for (const index of surfaces.keys()) disposeSurface(index);
       cancel();
       geometry.dispose();
       material.dispose();

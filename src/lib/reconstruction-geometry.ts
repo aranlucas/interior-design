@@ -1,16 +1,21 @@
 import * as THREE from "three";
+import quickselect from "quickselect";
 import type { ReconstructedScene } from "./reconstruction";
 
 /** Normalize the central 96% of each axis, using the same transform for points and cameras. */
 export function reconstructionGeometry(data: ReconstructedScene) {
-  const values = new Float64Array(data.positions.length / 3);
+  const values = new Array<number>(data.positions.length / 3);
+  const lower = Math.floor(values.length * 0.02);
+  const upper = Math.floor(values.length * 0.98);
   const center = new THREE.Vector3();
   let extent = 0.01;
   for (let axis = 0; axis < 3; axis++) {
     for (let i = 0; i < values.length; i++) values[i] = data.positions[3 * i + axis];
-    values.sort();
-    const low = values[Math.floor(values.length * 0.02)] ?? 0;
-    const high = values[Math.floor(values.length * 0.98)] ?? 1;
+    // Only the two percentiles matter. Select the upper one in the remaining partition.
+    quickselect(values, lower);
+    quickselect(values, upper, lower + 1);
+    const low = values[lower] ?? 0;
+    const high = values[upper] ?? 1;
     center.setComponent(axis, (low + high) / 2);
     extent = Math.max(extent, high - low);
   }
@@ -31,20 +36,20 @@ export function reconstructionGeometry(data: ReconstructedScene) {
   const positions = new Float32Array(data.positions.length);
   const colors = new Float32Array(data.positions.length);
   const point = new THREE.Vector3();
+  // PLY and COLMAP use 8-bit sRGB. Convert each level once instead of doing
+  // three gamma conversions per point. Preserve fractional legacy samples.
   const color = new THREE.Color();
+  const channel = (v: number) => color.setScalar(v / 255).convertSRGBToLinear().r;
+  const linear = Float32Array.from({ length: 256 }, (_, i) => channel(i));
   let offset = 0;
   for (let i = 0; i < data.positions.length; i += 3) {
     transform(point.fromArray(data.positions, i));
     if (point.lengthSq() > 60 * 60) continue;
     point.toArray(positions, offset);
-    color
-      .setRGB(
-        data.colors[i] / 255,
-        data.colors[i + 1] / 255,
-        data.colors[i + 2] / 255,
-        THREE.SRGBColorSpace,
-      )
-      .toArray(colors, offset);
+    for (let j = 0; j < 3; j++) {
+      const v = data.colors[i + j];
+      colors[offset + j] = linear[v] ?? channel(v);
+    }
     offset += 3;
   }
   const geometry = new THREE.BufferGeometry();
