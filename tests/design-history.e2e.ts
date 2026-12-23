@@ -1,8 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
-import { test as base } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { transaction } from "../src/lib/sqlite.server";
 import { prependDesigns } from "../src/lib/migrations/rooms";
+import { test } from "./room.fixture";
 
 // Give the isolated E2E server a long history without making paid requests.
 function seedHistory(roomId: string) {
@@ -34,27 +34,6 @@ function seedHistory(roomId: string) {
     );
   });
 }
-
-const test = base.extend<{ roomId: string }>({
-  roomId: async ({ app }, use) => {
-    const url = app.baseUrl + "/api/rooms";
-    const headers = { origin: app.baseUrl, "content-type": "application/json" };
-    const response = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ name: "Design history" }),
-    });
-    if (!response.ok) throw new Error("Could not create the test room");
-    const { id } = await response.json();
-    await use(id);
-    const deleted = await fetch(url, {
-      method: "DELETE",
-      headers,
-      body: JSON.stringify({ roomId: id }),
-    });
-    if (!deleted.ok) throw new Error("Could not remove the test room");
-  },
-});
 
 test("a long history keeps keyboard focus and original numbers across scrolling and filtering", async ({
   app,
