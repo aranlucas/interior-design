@@ -32,8 +32,8 @@ createServer(async (request, response) => {
 }).listen(4506, "127.0.0.1");
 JS
 node $OUT/gateway.mjs > $OUT/gateway.log 2>&1 & GATEWAY=$!
-serve() { HOME=$OUT/home APP_URL=$URL DATA_DIR=$OUT/data GENERATION_DAILY_CAP_USD=$1 npm run dev:local -- --port 4505 --strictPort > $OUT/app.log 2>&1 & curl -s --retry 60 --retry-delay 1 --retry-connrefused $URL/api/health; echo; }
-stop() { kill $(lsof -tnP -iTCP:4505 -sTCP:LISTEN); sleep 1; }
+serve() { HOME=$OUT/home APP_URL=$URL DATA_DIR=$OUT/data GENERATION_DAILY_CAP_USD=$1 npm run dev:local -- --port 4505 --strictPort > $OUT/app.log 2>&1 & APP=$!; curl -s --retry 60 --retry-delay 1 --retry-connrefused $URL/api/health; echo; }
+stop() { kill $APP; sleep 1; }
 serve 10
 pw() { (cd "$OUT" && npx -y @playwright/cli@latest -s=roomform "$@"); }
 quiet() { pw "$@" | grep -A3 '^### Error'; }
@@ -42,7 +42,7 @@ brief() { quiet fill "getByRole('textbox', { name: 'Brief', exact: true })" "$1"
 designs() { pw --raw run-code "async page => { await page.waitForTimeout(4000); return page.getByRole('button', { name: /^Show design/ }).count() }"; }
 ```
 
-Ready when health returns `"ok":true`.
+Ready when health returns `"ok":true`. Any other answer means port 4505 belongs to another process: change it in `URL` and `serve`.
 
 ## Drive
 
