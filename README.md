@@ -6,25 +6,19 @@ Create a room, upload listing/camera photos, collect product photos or IKEA link
 
 ## Secrets
 
-Varlock resolves `SESSION_SECRET` and the OIDC client secret from Bitwarden Secrets Manager. `.env.schema` contains references, never secret values. Supply `BITWARDEN_ACCESS_TOKEN` securely to the process or Railway service. Use a project-scoped machine token. Production uses `varlock run` at boot; secrets are not embedded into the build.
+Production values are set on the Railway service: `SESSION_SECRET`, `AUTH_CLIENT_SECRET` and the AI and Modal keys are synced there from self-hosted Infisical (see the maintainer's homelab repo). `npm start` checks them with Varlock at boot; secrets are not embedded into the build.
 
-On macOS, save the bootstrap token in your login Keychain once:
+On macOS, `npm run dev` gets the development secrets from Infisical through `devsecrets`, a script in the same homelab repo. Without it, set `NO_DEVSECRETS=true` and supply the values yourself.
 
-```bash
-npm run secrets:store
-```
+The Vite integration loads and validates config for `npm run dev` and `npm run build`; `npm start` resolves secrets at boot through `varlock run`. Keep SSR in `init-only` mode so resolved secrets stay out of build artifacts. Configuration and generated type declarations are defined in [`.env.schema`](.env.schema).
 
-Paste the token at Varlock’s masked prompt. Varlock stores it under service `varlock`, account `roomform:local:BITWARDEN_ACCESS_TOKEN`. The tracked `.env.keychain` contains a native `keychain()` reference and is imported only on macOS outside local mode. macOS may ask you to authorize Varlock’s native Keychain access.
-
-The Vite integration loads and validates config for `npm run dev` and `npm run build`; `npm start` resolves secrets at boot through `varlock run`. Keep SSR in `init-only` mode so resolved secrets stay out of build artifacts. Configuration and generated type declarations are defined in [`.env.schema`](.env.schema). On Railway or other non-macOS hosts, supply `BITWARDEN_ACCESS_TOKEN` through the platform's secret environment settings; that value takes precedence over the Keychain resolver. See [Varlock’s macOS Keychain guide](https://varlock.dev/plugins/macos-keychain/) for storage and access management.
-
-`npm run dev:local` skips Keychain and Bitwarden resolution, makes credentials optional, and bypasses login. Production bundles disable that bypass. Unit tests mock `varlock/env` and do not load live secrets.
+`npm run dev:local` skips Infisical, makes credentials optional, and bypasses login. Production bundles disable that bypass. Unit tests mock `varlock/env` and do not load live secrets.
 
 ## Development
 
-Node 24.8+. Install with `npm ci`, then run `npm run dev:local` for a local studio without Bitwarden or login. SQLite data defaults to `.data/`; generation is disabled unless you configure [AI access](#ai-access). Override `DATA_DIR` or `APP_URL` as needed. When using `tailscale serve`, set `APP_URL` to the exact browser origin (for example, `https://host.tailnet.ts.net:8443`); its hostname is allowed by Vite and mutations require that origin.
+Node 24.8+. Install with `npm ci`, then run `npm run dev:local` for a local studio without secrets or login. SQLite data defaults to `.data/`; generation is disabled unless you configure [AI access](#ai-access). Override `DATA_DIR` or `APP_URL` as needed. When using `tailscale serve`, set `APP_URL` to the exact browser origin (for example, `https://host.tailnet.ts.net:8443`); its hostname is allowed by Vite and mutations require that origin.
 
-For the regular secrets-backed setup, save the bootstrap token in macOS Keychain or supply `BITWARDEN_ACCESS_TOKEN` in the environment, set `APP_URL` to the browser origin registered with the Auth client and `ALLOWED_USER_SUBS` to your shared Auth user ID, then run `npm run dev`. Validate with [`npm run verify`](#reliability-validation). Use `npm run fmt` to format and `npm run build` to build.
+For the regular secrets-backed setup, set `APP_URL` to the browser origin registered with the Auth client and `ALLOWED_USER_SUBS` to your shared Auth user ID, then run `npm run dev`. Validate with [`npm run verify`](#reliability-validation). Use `npm run fmt` to format and `npm run build` to build.
 
 Photo reconstruction requires **COLMAP 4.x** on the server. On macOS, install it with `brew install colmap`; optionally set `COLMAP_BIN` to an executable path. The existing Railway configuration does not install COLMAP, so provision it in the production container before enabling automatic reconstruction. Local photo matching runs on the CPU. The optional Modal GPU method runs independently of the local COLMAP installation.
 
@@ -90,7 +84,7 @@ Railway skips automatic deployments for empty pushes and changes limited to GitH
 
 After deployment, verify `https://roomform.up.railway.app/api/health` returns 200, unsigned requests to `/api/reconstruct` return 401 and the sign-in redirect uses the registered callback below.
 
-CI boots the bundled server with temporary local configuration and production mode, checks the health endpoint, and confirms anonymous reconstruction requests return 401. Railway sets `ROOMFORM_LOCAL=true` only for the production build so Vite can bundle without resolving runtime credentials. Never set it as a service variable. At startup, `npm start` validates the runtime configuration through Varlock. Before deploying, supply `BITWARDEN_ACCESS_TOKEN`, `AUTH_CLIENT_ID`, `ALLOWED_USER_SUBS`, and `APP_URL` (see [Authentication](#authentication)).
+CI boots the bundled server with temporary local configuration and production mode, checks the health endpoint, and confirms anonymous reconstruction requests return 401. Railway sets `ROOMFORM_LOCAL=true` only for the production build so Vite can bundle without resolving runtime credentials. Never set it as a service variable. At startup, `npm start` validates the runtime configuration through Varlock. Before deploying, supply `SESSION_SECRET`, `AUTH_CLIENT_SECRET`, `AUTH_CLIENT_ID`, `ALLOWED_USER_SUBS`, and `APP_URL` (see [Authentication](#authentication)).
 
 Mount a persistent volume at `/data`, set `DATA_DIR=/data`, and use one replica. The service configuration lives in [`.railway/railway.ts`](.railway/railway.ts). The app uses SQLite in WAL mode. Room changes run in short synchronous transactions. Image generation takes place outside those transactions. Back up the persistent volume before migrating or removing it.
 
@@ -112,7 +106,7 @@ Large new dense previews use a gzip-compressed `.points-v1.gz` object. Existing 
 
 Roomform uses [shared Better Auth](https://auth.aranlucas.workers.dev) as its sole identity provider. Roomform is an OpenID Connect client and has no local accounts or passwords. In [Auth operator](https://auth.aranlucas.workers.dev/account/operator), choose **Create client** for a confidential web client with authorization code, HTTP Basic (`client_secret_basic`), PKCE and `openid profile email`. Set `APP_URL` to the non-loopback HTTPS origin and register exactly `<APP_URL>/api/auth/callback/sidequest`. The production callback registered with shared Auth is `https://roomform.up.railway.app/api/auth/callback/sidequest`. Logout is local and needs no post-logout URL. Use a separate registered HTTPS origin for authenticated development or `npm run dev:local` on loopback without credentials.
 
-Set `AUTH_CLIENT_ID` in the service environment and store the matching `AUTH_CLIENT_SECRET` in the Bitwarden entry referenced by `.env.schema`. Keep a stable random `SESSION_SECRET` of at least 32 characters in Bitwarden. `openid-client` checks state, nonce, signature, expiry and audience. Roomform pins the issuer to `https://auth.aranlucas.workers.dev/api/auth` and the ID-token algorithm to RS256. UserInfo must match the verified subject.
+Set `AUTH_CLIENT_ID` in the service environment with the matching `AUTH_CLIENT_SECRET` and a stable random `SESSION_SECRET` of at least 32 characters; keep both secrets in Infisical and sync them. `openid-client` checks state, nonce, signature, expiry and audience. Roomform pins the issuer to `https://auth.aranlucas.workers.dev/api/auth` and the ID-token algorithm to RS256. UserInfo must match the verified subject.
 
 **Existing sessions are signed out once.** Back up the volume before deployment. Startup adds `roomform_sessions` to `roomform.sqlite` and leaves legacy Better Auth tables untouched. New sessions store a keyed hash of a random token, the shared subject, display name, optional email and expiry. Provider tokens are discarded after sign-in.
 
