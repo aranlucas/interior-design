@@ -8,7 +8,7 @@ Create a room, upload listing/camera photos, collect product photos or IKEA link
 
 Production values are set on the Railway service: `SESSION_SECRET`, `AUTH_CLIENT_SECRET` and the AI and Modal keys are synced there from self-hosted Infisical (see the maintainer's homelab repo). `npm start` checks them with Varlock at boot; secrets are not embedded into the build.
 
-On macOS, `npm run dev` gets the development secrets from Infisical through `devsecrets`, a script in the same homelab repo. Without it, set `NO_DEVSECRETS=true` and supply the values yourself.
+On macOS, `npm run dev` gets the development secrets from Infisical through Varlock's plugin, using a login in the Keychain (set up in the same homelab repo). Without that login, set `NO_INFISICAL=true` and supply the values yourself.
 
 The Vite integration loads and validates config for `npm run dev` and `npm run build`; `npm start` resolves secrets at boot through `varlock run`. Keep SSR in `init-only` mode so resolved secrets stay out of build artifacts. Configuration and generated type declarations are defined in [`.env.schema`](.env.schema).
 
