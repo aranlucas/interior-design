@@ -17,7 +17,7 @@ npm run dev:local   # no secrets or login
 
 SQLite data defaults to `.data/`; override it with `DATA_DIR`. When using `tailscale serve`, set `APP_URL` to the exact browser origin.
 
-`npm run dev` gets development secrets from Infisical on macOS through `devsecrets`, a script in the maintainer's homelab repo. Without it, set `NO_DEVSECRETS=true` and supply the values in [`.env.schema`](.env.schema) yourself. It also needs `APP_URL` and `ALLOWED_USER_SUBS` (see [Authentication](#authentication)).
+`npm run dev` gets development secrets from Infisical on macOS through Varlock's plugin, using a login in the Keychain (set up in the maintainer's homelab repo). Without that login, set `NO_INFISICAL=true` and supply the values in [`.env.schema`](.env.schema) yourself. It also needs `APP_URL` and `ALLOWED_USER_SUBS` (see [Authentication](#authentication)).
 
 ## AI access
 
