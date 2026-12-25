@@ -25,13 +25,23 @@ export function isPublicAddress(address: string) {
     return false;
   }
 }
+// Node's own message, such as "getaddrinfo ENOTFOUND", tells a user nothing they can act on.
+function unreachable(cause: unknown): never {
+  const missing = (cause as NodeJS.ErrnoException).code === "ENOTFOUND";
+  throw new Error(
+    missing
+      ? "This website could not be found. Check the link, or upload a product photo instead."
+      : "This website could not be reached. Try again, or upload a product photo instead.",
+    { cause },
+  );
+}
 export async function fetchPublic(
   value: string | URL,
   maxBytes: number,
   redirects = 0,
 ): Promise<{ bytes: Buffer; type: string; url: URL }> {
   const url = publicUrl(value);
-  const addresses = await lookup(url.hostname, { all: true });
+  const addresses = await lookup(url.hostname, { all: true }).catch(unreachable);
   if (!addresses.length || addresses.some((a) => !isPublicAddress(a.address)))
     throw new Error("Private network addresses are not supported.");
   // Pin the connection to the checked DNS results, retaining the hostname for TLS verification.
@@ -55,7 +65,7 @@ export async function fetchPublic(
     );
     req.on("error", reject);
     req.end();
-  });
+  }).catch(unreachable);
   if ([301, 302, 303, 307, 308].includes(response.statusCode || 0)) {
     response.destroy();
     if (redirects >= 3 || !response.headers.location)

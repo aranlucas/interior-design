@@ -190,4 +190,16 @@ describe("public product references", () => {
       "Private network",
     );
   });
+  it("explains an address that does not exist or cannot be reached", async () => {
+    const failure = (code: string) =>
+      Object.assign(new Error(`getaddrinfo ${code} shop.example`), { code });
+    dnsLookup.mockRejectedValueOnce(failure("ENOTFOUND"));
+    await expect(fetchPublic("https://shop.example/product", 1000)).rejects.toThrow(
+      "This website could not be found. Check the link, or upload a product photo instead.",
+    );
+    dnsLookup.mockRejectedValueOnce(failure("EAI_AGAIN"));
+    await expect(fetchPublic("https://shop.example/product", 1000)).rejects.toThrow(
+      "This website could not be reached. Try again, or upload a product photo instead.",
+    );
+  });
 });
