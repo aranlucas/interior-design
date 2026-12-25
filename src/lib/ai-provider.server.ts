@@ -31,6 +31,17 @@ export function aiProvider() {
   return createOpenAI({ baseURL, apiKey });
 }
 
+/** An error message to show or store. The key never belongs in it, even if a provider repeats it. */
+export function errorMessage(error: Error) {
+  let apiKey: string | undefined;
+  try {
+    ({ apiKey } = aiConnection());
+  } catch {
+    // Without valid AI settings no key was sent, and the first error still has to be reported.
+  }
+  return apiKey ? error.message.replaceAll(apiKey, "[key]") : error.message;
+}
+
 export function requestModel(model: string) {
   return aiConnection().routed ? `@openai/${model}` : model;
 }
