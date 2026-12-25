@@ -1,104 +1,114 @@
 ---
 name: verify
-description: Verify Roomform by running the local studio against a loopback image gateway, then driving a room from photo to generated design, the 3D view, the spending cap and the request guards in a headless browser. Use before shipping a change to src/; skip for docs-only or test-only changes.
+description: Verify Roomform by running the local studio against a stand-in image provider, then driving a room from photo to generated design, brush edits, references, the 3D view and the spending cap in a headless browser. Use before shipping a change to src/; skip for docs-only or test-only changes.
 ---
 
 # Verify Roomform
 
-`npm run verify` covers the suites. This drives the studio by hand. Only ZeroRouter is a stand-in, and every other step runs the real server, job and SQLite store. No secrets. Run everything from the repository root in one shell.
+`npm run verify` covers the suites. This drives the studio by hand, as a user would. Only the paid AI provider is a stand-in: the server, the jobs and the SQLite store are real. It needs no secrets.
+
+Run everything from the repository root in one zsh or bash shell. It needs the Node version in `.node-version`, npm, `curl`, `jq`, `lsof` and Google Chrome.
 
 ## Launch
 
-`dev:local` skips the Keychain and login. `HOME` must point at the temporary folder: the app reads its paid AI key from `~/.config/roomform/ai.json`. Ports 4505 and 4506 must be free.
+The run uses a copy of your working tree, without ignored files and `.env*`. It has a temporary home folder and an empty environment, because the app reads its paid AI key from `~/.config/roomform/ai.json`. Ports are chosen after the install. Two runs can go side by side.
 
 ```sh
-OUT=$(mktemp -d); URL=http://127.0.0.1:4505; mkdir -p $OUT/home/.config/roomform
-npm ci
-echo '{"baseURL":"http://127.0.0.1:4506/v1","apiKey":"stub"}' > $OUT/home/.config/roomform/ai.json
-node -e 'require("sharp")({ create: { width: 90, height: 60, channels: 3, background: "#8a9a5b" } }).png().toFile(process.argv[1])' $OUT/corner.png
-cat > $OUT/gateway.mjs <<'JS'
-// Answers image calls with one green PNG. A brief that says FAILBRAND gets a refusal.
+REPO=$PWD; EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; RUN=$(mktemp -d); COPY=$RUN/app KEY=stand-in-$RANDOM$RANDOM PORT= URL= APP= GATE= GATEWAY= CHECKED=
+v_iso() { env -i PATH="$PATH" LANG=en_US.UTF-8 HOME="${RUN:?}/home" CI=1 VARLOCK_TELEMETRY_DISABLED=1 "$@" < /dev/null; }
+v_files() { (cd "$REPO" && comm -23 <(git -c core.quotePath=false ls-files -co --exclude-standard | sort -u) <(git -c core.quotePath=false ls-files -d | sort -u) | awk '/\.env\.(schema|example)$/ || !/(^|\/)\.env[^\/]*$/'); }
+v_sums() { v_files | (cd "$1" && tr '\n' '\0' | xargs -0 shasum 2>&1); }
+v_port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
+v_strays() { ps -axww -o pid=,lstart=,command= | grep -F "${RUN:?}/" | grep -vF 'grep -F' | awk -v me=$$ '$1 != me' >> "$RUN/procs"; }
+v_alive() { ps -ww -o pid=,lstart=,command= -p "$(awk '{print $1}' "$RUN/procs" | sort -u | paste -sd, -)" 2> /dev/null | grep -Fxf "$RUN/procs" | awk '{print $1}'; }
+v_gateway() { cat > "$RUN/gateway.mjs" <<'JS'
 import { createServer } from "node:http";
-import { readFileSync } from "node:fs";
-const image = readFileSync(new URL("corner.png", import.meta.url)).toString("base64");
+import { createRequire } from "node:module";
+const [app, port, key] = process.argv.slice(2);
+const { exampleAiRoomLayout } = await import(app + "/src/lib/ai-room-layout.fixture.ts");
+const picture = await createRequire(app + "/")("sharp")({ create: { width: 48, height: 32, channels: 3, background: "#2e8b57" } }).png().toBuffer();
 createServer(async (request, response) => {
   let body = "";
   for await (const part of request) body += part.toString("latin1");
-  console.log(JSON.stringify({ url: request.url, photo: body.includes("Content-Type: image/"), brief: body.match(/BRIEF-\w+|FAILBRAND/)?.[0] }));
-  const [status, reply] = !request.url.startsWith("/v1/images/") ? [404, { error: { message: "no such model" } }]
-    : body.includes("FAILBRAND") ? [500, { error: { message: "gateway refused" } }]
-    : [200, { created: 1, data: [{ b64_json: image }], usage: { input_tokens: 1, output_tokens: 1000, total_tokens: 1001 } }];
-  response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(reply));
-}).listen(4506, "127.0.0.1");
+  const brief = body.match(/BRIEF-\w+|NOCREDIT|COSTLY/)?.[0];
+  const [status, message, code] = request.headers.authorization !== `Bearer ${key}` ? [401, "not the key of this run"] : brief === "NOCREDIT" ? [429, "no credit", "insufficient_quota"] : [200];
+  const reply = status !== 200 ? { error: { message, code } }
+    : request.url.startsWith("/v1/images/") ? { created: 1, data: [{ b64_json: picture.toString("base64") }], usage: { input_tokens: 1, output_tokens: brief === "COSTLY" ? 400000 : 1000, total_tokens: 1 } }
+    : request.url === "/v1/responses" ? { id: "r", object: "response", created_at: 1, model: "stand-in", status: "completed", usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 }, output: [{ id: "m", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: JSON.stringify(exampleAiRoomLayout()), annotations: [] }] }] }
+    : undefined;
+  console.log(JSON.stringify({ url: request.url, status: reply ? status : 404, pictures: body.match(/Content-Type: image\/|data:image\//gi)?.length ?? 0, mask: body.includes('name="mask"'), brief }));
+  response.writeHead(reply ? status : 404, { "content-type": "application/json" }).end(JSON.stringify(reply ?? { error: { message: "no such endpoint" } }));
+}).listen(Number(port), "127.0.0.1");
 JS
-node $OUT/gateway.mjs > $OUT/gateway.log 2>&1 & GATEWAY=$!
-serve() { HOME=$OUT/home APP_URL=$URL DATA_DIR=$OUT/data GENERATION_DAILY_CAP_USD=$1 npm run dev:local -- --port 4505 --strictPort > $OUT/app.log 2>&1 & APP=$!; curl -s --retry 60 --retry-delay 1 --retry-connrefused $URL/api/health; echo; }
-stop() { kill $APP; sleep 1; }
-serve 10
-pw() { (cd "$OUT" && npx -y @playwright/cli@latest -s=roomform "$@"); }
-quiet() { pw "$@" | grep -A3 '^### Error'; }
-button() { quiet click "getByRole('button', { name: '$1', exact: true })"; }
-brief() { quiet fill "getByRole('textbox', { name: 'Brief', exact: true })" "$1"; sleep 2; }
-designs() { pw --raw run-code "async page => { await page.waitForTimeout(4000); return page.getByRole('button', { name: /^Show design/ }).count() }"; }
+  exec env -i PATH="$PATH" node "$RUN/gateway.mjs" "$COPY" "$GATE" "$KEY"; }
+v_app() { cd "$COPY" && exec env -i PATH="$PATH" HOME="$RUN/home" VARLOCK_TELEMETRY_DISABLED=1 ROOMFORM_LOCAL=true APP_URL="$URL" DATA_DIR="$RUN/data" COLMAP_BIN="$RUN/no-colmap" node "$COPY/node_modules/.bin/vite" --host 127.0.0.1 --port "$PORT" --strictPort; }
+v_serve() { v_app >> "$EVIDENCE/app.log" 2>&1 < /dev/null & APP=$!; for _ in $(seq 60); do v_strays; curl -sf -m 5 "$URL/api/health" && return; kill -0 $APP || return 1; sleep 1; done; return 1; }
+v_launch() {
+  [ -n "$RUN" ] && mkdir -p "$EVIDENCE" "$RUN/home/.config/roomform" "$COPY" && : > "$RUN/procs" || return 1
+  SUMS=$(v_sums "$REPO"); v_files | tar -C "$REPO" -cf "$RUN/copy.tar" -T - && tar -xf "$RUN/copy.tar" -C "$COPY" || return 1
+  (cd "$COPY" && v_iso npm ci && v_iso npm install --silent --prefix "$RUN/cli" @playwright/cli@0.1.27) > "$EVIDENCE/install.log" 2>&1 || { tail -20 "$EVIDENCE/install.log"; return 1; }
+  GATE=$(v_port); echo "{\"baseURL\":\"http://127.0.0.1:$GATE/v1\",\"apiKey\":\"$KEY\"}" > "$RUN/home/.config/roomform/ai.json"
+  v_gateway > "$EVIDENCE/gateway.log" 2>&1 < /dev/null & GATEWAY=$!
+  (cd "$COPY" && v_iso node -e 'require("sharp")({ create: { width: 90, height: 60, channels: 3, background: "#c0563b" } }).png().toFile(process.argv[1])' "$RUN/corner.png") || return 1
+  PORT=$(v_port); URL=http://127.0.0.1:$PORT; v_serve
+}
+v_launch; echo " launch $?"; printf 'RUN=%q REPO=%q EVIDENCE=%q\n' "$RUN" "$REPO" "$EVIDENCE"
 ```
 
-Ready when health returns `"ok":true`. Any other answer means port 4505 belongs to another process: change it in `URL` and `serve`.
+`{"ok":true}` and `launch 0` mean something answers; Doctor proves that it is this app. If Launch failed, read `install.log`, `gateway.log` and `app.log` in `$EVIDENCE`, clean up and stop. Never use a real AI key or Modal here: they cost money.
+
+## Doctor
+
+```sh
+v_browser() { (cd "$EVIDENCE" && v_iso "$RUN/cli/node_modules/.bin/playwright-cli" -s="${RUN##*/}" "$@"); }
+v_ready() { [ -n "$CHECKED" ] || { echo "STOP: Doctor has not passed" >&2; return 1; }; }
+v_pw() { v_ready && v_browser "$@"; }
+v_api() { v_ready && curl -s -w ' %{http_code}\n' "$@"; }
+v_sql() { v_iso node --no-warnings -e 'const db = new (require("node:sqlite").DatabaseSync)(process.argv[1]); for (const row of db.prepare(process.argv[2]).all()) console.log(Object.values(row).join(" "))' "$RUN/data/roomform.sqlite" "$1"; }
+v_listeners() { v_strays; lsof -a -nP -iTCP -sTCP:LISTEN -p "$(v_alive | paste -sd, -)" -Fn | grep '^n' | sort -u; }
+v_loopback() { [ "$(v_listeners | wc -l)" -ge 2 ] && ! v_listeners | grep -vE '^n(127\.0\.0\.1|\[::1\]):'; }
+v_checks() {
+  [ -n "$APP" ] && [ "$(lsof -t -nP -iTCP:$PORT -sTCP:LISTEN)" = "$APP" ] && echo "app is ours" &&
+    [ -n "$GATEWAY" ] && [ "$(lsof -t -nP -iTCP:$GATE -sTCP:LISTEN)" = "$GATEWAY" ] && echo "provider is the stand-in" &&
+    [ "$(jq -r '.baseURL + " " + .apiKey' "$RUN/home/.config/roomform/ai.json")" = "http://127.0.0.1:$GATE/v1 $KEY" ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $KEY" "http://127.0.0.1:$GATE/v1/none")" = 404 ] && echo "app is set to use it" &&
+    v_loopback && echo "loopback only" &&
+    [ -n "$SUMS" ] && [ "$SUMS" = "$(v_sums "$REPO")" ] && [ "$SUMS" = "$(v_sums "$COPY")" ] && echo "copy is current" &&
+    [ "$(curl -sf "$URL/api/session" | jq -c '[.local, .generationConfigured, .viaZeroRouter]')" = '[true,true,true]' ] && echo "session is local" &&
+    [ "$(curl -sf "$URL/api/rooms" | jq length)" = "$(v_sql 'SELECT count(*) FROM studio_rooms')" ] && lsof -p $APP -Fn | grep -qF "$RUN/data/roomform.sqlite" && echo "data is this run's" &&
+    v_browser open "$URL/rooms" > /dev/null && [ "$(v_browser --raw run-code "async page => { await page.locator('.room-type:enabled, .panel').first().waitFor({ timeout: 30000 }); return page.url().split('/rooms')[0] + ' ' + await page.title() }")" = "\"$URL Roomform\"" ] && echo "browser shows it"
+}
+v_doctor() { CHECKED=; v_checks > "$EVIDENCE/doctor.txt" 2>&1 && CHECKED=1; cat "$EVIDENCE/doctor.txt"; v_ready; }
+v_doctor; echo "doctor $?"
+```
+
+Expect eight lines and `doctor 0`. The checks stop at the first that fails, and every later step refuses to run until all have passed.
 
 ## Drive
 
-1. Photo to design. Expect `1` design, and one gateway line with the photo and `BRIEF-moss`.
+[features/README.md](features/README.md) lists each feature and holds the helpers they share. Run the files your change touches, or all of them for a change to `src/lib/storage.server.ts`, `src/hooks/use-studio.ts` or a dependency.
 
-   ```sh
-   pw open $URL/rooms; sleep 3; button Bedroom; sleep 2; brief "BRIEF-moss reading corner"
-   quiet run-code "async page => { await page.locator('.strips input[type=file]').setInputFiles('$OUT/corner.png') }"
-   button "Generate image"; designs; cat $OUT/gateway.log; pw screenshot --filename=design.png
-   ```
+## Evidence
 
-2. A provider failure costs no design. Expect `gateway refused` (the app passes the provider's message on), still `1`, then `2` after fixing the brief and retrying. Both survive a reload, with the brief.
-
-   ```sh
-   brief FAILBRAND; button "Generate image"; designs; pw --raw eval "document.querySelector('.generation-error').innerText"
-   brief "BRIEF-oak floor"; button "Try again"; designs
-   quiet reload; designs; pw --raw eval "el => el.value" "getByRole('textbox', { name: 'Brief', exact: true })"
-   ```
-
-3. The 3D view draws with the photo on a wall. Look at the picture: a black or empty canvas is a failure.
-
-   ```sh
-   button "3D room"; sleep 2; button "Use a manual layout"; sleep 3; pw screenshot canvas --filename=manual-3d.png
-   pw --raw eval "document.querySelectorAll('canvas').length"; pw console error
-   ```
-
-4. Attack the API. Expect `403` for a foreign origin; `Use a public HTTPS` for each internal import, except the last, a public name that resolves to loopback: `Private network addresses are not supported.`; a refusal for an SVG upload; `404` for another owner's picture. The gateway log must not grow.
-
-   ```sh
-   ROOM=$(curl -s $URL/api/rooms | node -pe 'const r = JSON.parse(require("fs").readFileSync(0)); (r.rooms ?? r)[0].id'); wc -l < $OUT/gateway.log
-   call() { curl -s -w ' %{http_code}\n' -H "origin: ${ORIGIN:-$URL}" "$@"; }
-   ORIGIN=https://evil.test call -H 'content-type: application/json' -d '{"name":"x"}' $URL/api/rooms
-   for target in http://example.com/a.png https://127.0.0.1/a.png https://169.254.169.254/latest/meta-data "https://[::ffff:10.0.0.1]/a.png" https://localhost/a.png https://127.0.0.1.nip.io/a.png; do call -H 'content-type: application/json' -d "{\"roomId\":\"$ROOM\",\"url\":\"$target\",\"name\":\"\"}" $URL/api/import; done
-   echo '<svg xmlns="http://www.w3.org/2000/svg"/>' > $OUT/x.svg; call -X PATCH -F roomId=$ROOM -F kind=room -F "file=@$OUT/x.svg;type=image/svg+xml" $URL/api/rooms
-   call "$URL/api/media?key=users/someone-else/a.png"; wc -l < $OUT/gateway.log
-   ```
-
-5. The cap blocks paid work before the gateway, and the data survives a restart. Expect the image budget message, `2` designs and no new gateway line. Then delete the room: expect the `New room` page.
-
-   ```sh
-   stop; serve 0; quiet goto $URL/rooms/$ROOM; sleep 3; button "Generate image"; designs
-   pw --raw run-code "async page => page.getByText(/image budget/).first().innerText()"; wc -l < $OUT/gateway.log
-   quiet run-code "async page => { page.once('dialog', d => d.accept()); await page.getByRole('button', { name: /^Delete room/ }).click() }"; sleep 2
-   pw --raw eval "location.pathname + ' ' + document.querySelector('h1, h2').innerText"
-   ```
-
-Real image quality, shared sign-in, COLMAP and Modal builds stay unverified. Modal and ZeroRouter cost money: get the user's explicit go-ahead first.
+Everything goes in `$EVIDENCE`, outside the repository. Open every screenshot. Pair each action with the row, the provider request or the picture it changed.
 
 ## Clean up
 
+This works after a crash too. In a new shell, first paste the `RUN=… REPO=… EVIDENCE=…` line that Launch printed and go to `$REPO`.
+
 ```sh
-pw close; stop; kill $GATEWAY
+v_strays() { ps -axww -o pid=,lstart=,command= | grep -F "${RUN:?}/" | grep -vF 'grep -F' | awk -v me=$$ '$1 != me' >> "$RUN/procs"; }
+v_alive() { ps -ww -o pid=,lstart=,command= -p "$(awk '{print $1}' "$RUN/procs" | sort -u | paste -sd, -)" 2> /dev/null | grep -Fxf "$RUN/procs" | awk '{print $1}'; }
+v_stop() {
+  [ -d "$RUN" ] || { echo "nothing to clean up: RUN is not set to a run folder"; return 1; }
+  for _ in $(seq 20); do v_strays; [ -z "$(v_alive)" ] && break; v_alive | xargs kill 2> /dev/null; sleep 0.5; done
+  v_strays; v_alive | xargs kill -9 2> /dev/null; sleep 0.5; v_strays
+  [ -z "$(v_alive)" ] && echo "all processes stopped" && rm -rf "${RUN:?}"
+}
+v_stop; CHECKED=; ls "$EVIDENCE"; echo "evidence: $EVIDENCE"; git status --short
 ```
 
-Screenshots stay in `$OUT`.
+Expect `all processes stopped`. It stops only processes that run from this run's own folder. Keep `$EVIDENCE`. The checkout must show only your own changes.
 
 ## Report
 
-List the journeys driven, the values printed, and the screenshot paths. Say that the image gateway was a stand-in. If launch failed, quote `$OUT/app.log`.
+Give each command, its answer and the output that proves the change. Say that the AI provider was a stand-in. If Launch failed, quote its log. Real image quality, shared sign-in, COLMAP and Modal builds, and the Railway deployment stay unverified. `npm run test:smoke` checks the production build and its sign-in wall.
