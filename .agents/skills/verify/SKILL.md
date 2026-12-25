@@ -52,7 +52,7 @@ v_launch() {
   (cd "$COPY" && v_iso node -e 'require("sharp")({ create: { width: 90, height: 60, channels: 3, background: "#c0563b" } }).png().toFile(process.argv[1])' "$RUN/corner.png") || return 1
   PORT=$(v_port); URL=http://127.0.0.1:$PORT; v_serve
 }
-v_launch; echo " launch $?"; printf 'RUN=%q REPO=%q EVIDENCE=%q\n' "$RUN" "$REPO" "$EVIDENCE"
+printf 'RUN=%q REPO=%q EVIDENCE=%q\n' "$RUN" "$REPO" "$EVIDENCE"; v_launch; echo " launch $?"
 ```
 
 `{"ok":true}` and `launch 0` mean something answers; Doctor proves that it is this app. If Launch failed, read `install.log`, `gateway.log` and `app.log` in `$EVIDENCE`, clean up and stop. Never use a real AI key or Modal here: they cost money.
@@ -93,7 +93,7 @@ Everything goes in `$EVIDENCE`, outside the repository. Open every screenshot. P
 
 ## Clean up
 
-This works after a crash too. In a new shell, first paste the `RUN=… REPO=… EVIDENCE=…` line that Launch printed and go to `$REPO`.
+This works after a crash too. In a new shell, first paste the `RUN=… REPO=… EVIDENCE=…` line that Launch printed first and go to `$REPO`.
 
 ```sh
 v_strays() { ps -axww -o pid=,lstart=,command= | grep -F "${RUN:?}/" | grep -vF 'grep -F' | awk -v me=$$ '$1 != me' >> "$RUN/procs"; }

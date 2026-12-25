@@ -38,12 +38,12 @@ Preconditions: Doctor passed and the helpers in [README.md](README.md) are defin
    v_ready && v_sql 'DELETE FROM generation_usage'; v_brief BRIEF-after; v_press 'Generate image'; v_design 2
    ```
 
-4. Act as another site. Expect `Cross-site requests are not allowed.` and `403` twice, and `Not found 404`. The room is still there: `1`.
+4. Act as another site, and ask for another owner's picture. Expect `Cross-site requests are not allowed.` and `403`, `Origin not allowed. 403`, and `Not found 404` although that picture is stored. The room is still there: `1`.
 
    ```sh
-   v_api -X POST -H 'Origin: https://evil.test' -H 'Content-Type: application/json' -d '{"type":"Bedroom"}' "$URL/api/rooms"
-   v_api -X DELETE -H 'Origin: https://evil.test' -H 'Content-Type: application/json' -d "{\"roomId\":\"$ROOM\"}" "$URL/api/rooms"
-   v_api "$URL/api/media?key=users/someone-else/a.png"
+   v_other() { v_api -X DELETE -H 'Origin: https://evil.test' -H 'Content-Type: application/json' -d "{\"roomId\":\"$ROOM\"}" "$@" "$URL/api/rooms"; }
+   v_other; v_other -H 'Sec-Fetch-Site: same-origin'
+   v_ready && v_sql "INSERT OR REPLACE INTO objects VALUES ('users/someone-else/a.png', x'00', 'image/png')"; v_api "$URL/api/media?key=users/someone-else/a.png"
    v_sql "SELECT count(*) FROM studio_rooms WHERE id = '$ROOM'"
    ```
 
