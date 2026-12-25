@@ -82,14 +82,19 @@ export async function fetchPublic(
   }
   const chunks: Buffer[] = [];
   let length = 0;
-  for await (const chunk of response) {
-    const bytes = Buffer.from(chunk);
-    length += bytes.length;
-    if (length > maxBytes) {
-      response.destroy();
-      throw new Error("This reference is too large. Upload a smaller photo instead.");
+  try {
+    for await (const chunk of response) {
+      const bytes = Buffer.from(chunk);
+      length += bytes.length;
+      if (length > maxBytes) break;
+      chunks.push(bytes);
     }
-    chunks.push(bytes);
+  } catch (error) {
+    unreachable(error);
+  }
+  if (length > maxBytes) {
+    response.destroy();
+    throw new Error("This reference is too large. Upload a smaller photo instead.");
   }
   return {
     bytes: Buffer.concat(chunks),
