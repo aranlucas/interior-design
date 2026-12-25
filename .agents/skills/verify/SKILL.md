@@ -19,7 +19,8 @@ v_iso() { env -i PATH="$PATH" LANG=en_US.UTF-8 HOME="${RUN:?}/home" CI=1 VARLOCK
 v_files() { (cd "$REPO" && comm -23 <(git -c core.quotePath=false ls-files -co --exclude-standard | sort -u) <(git -c core.quotePath=false ls-files -d | sort -u) | awk '/\.env\.(schema|example)$/ || !/(^|\/)\.env[^\/]*$/'); }
 v_sums() { v_files | (cd "$1" && tr '\n' '\0' | xargs -0 shasum 2>&1); }
 v_port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
-v_strays() { ps -axww -o pid=,lstart=,command= | grep -F "${RUN:?}/" | grep -vF 'grep -F' | awk -v me=$$ '$1 != me' >> "$RUN/procs"; }
+v_inside() { lsof -a -d cwd -Fpn 2> /dev/null | awk -v run="${RUN:?}/" '/^p/ { pid = substr($0, 2) } /^n/ && index($0, run) { print pid }' | paste -sd, -; }
+v_strays() { { ps -axww -o pid=,lstart=,command= | grep -F "${RUN:?}/" | grep -vF 'grep -F'; ps -ww -o pid=,lstart=,command= -p "$(v_inside)" 2> /dev/null; } | awk -v me=$$ '$1 != me' >> "$RUN/procs"; }
 v_alive() { ps -ww -o pid=,lstart=,command= -p "$(awk '{print $1}' "$RUN/procs" | sort -u | paste -sd, -)" 2> /dev/null | grep -Fxf "$RUN/procs" | awk '{print $1}'; }
 v_gateway() { cat > "$RUN/gateway.mjs" <<'JS'
 import { createServer } from "node:http";
@@ -96,7 +97,8 @@ Everything goes in `$EVIDENCE`, outside the repository. Open every screenshot. P
 This works after a crash too. In a new shell, first paste the `RUN=… REPO=… EVIDENCE=…` line that Launch printed first and go to `$REPO`.
 
 ```sh
-v_strays() { ps -axww -o pid=,lstart=,command= | grep -F "${RUN:?}/" | grep -vF 'grep -F' | awk -v me=$$ '$1 != me' >> "$RUN/procs"; }
+v_inside() { lsof -a -d cwd -Fpn 2> /dev/null | awk -v run="${RUN:?}/" '/^p/ { pid = substr($0, 2) } /^n/ && index($0, run) { print pid }' | paste -sd, -; }
+v_strays() { { ps -axww -o pid=,lstart=,command= | grep -F "${RUN:?}/" | grep -vF 'grep -F'; ps -ww -o pid=,lstart=,command= -p "$(v_inside)" 2> /dev/null; } | awk -v me=$$ '$1 != me' >> "$RUN/procs"; }
 v_alive() { ps -ww -o pid=,lstart=,command= -p "$(awk '{print $1}' "$RUN/procs" | sort -u | paste -sd, -)" 2> /dev/null | grep -Fxf "$RUN/procs" | awk '{print $1}'; }
 v_stop() {
   [ -d "$RUN" ] || { echo "nothing to clean up: RUN is not set to a run folder"; return 1; }
@@ -107,7 +109,7 @@ v_stop() {
 v_stop; CHECKED=; ls "$EVIDENCE"; echo "evidence: $EVIDENCE"; git status --short
 ```
 
-Expect `all processes stopped`. It stops only processes that run from this run's own folder. Keep `$EVIDENCE`. The checkout must show only your own changes.
+Expect `all processes stopped`. It stops only processes that were started from this run's own folder or that work inside it. Keep `$EVIDENCE`. The checkout must show only your own changes.
 
 ## Report
 
