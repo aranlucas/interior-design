@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { z } from "zod";
 
 const credential = z.string().trim().min(1);
+// A header cannot carry spaces, line breaks or other special characters.
+const apiKey = credential.regex(/^[\x21-\x7e]+$/);
 const config = z.union([
-  z.strictObject({ baseURL: credential, apiKey: credential }),
-  z.strictObject({ openaiApiKey: credential }),
+  z.strictObject({ baseURL: credential, apiKey }),
+  z.strictObject({ openaiApiKey: apiKey }),
 ]);
 
 function readAiConfig(path: string) {

@@ -1,4 +1,5 @@
 import { setTimeout } from "node:timers/promises";
+import { errorMessage } from "./ai-provider.server";
 
 function details(error: unknown) {
   if (!error || typeof error !== "object") return {};
@@ -31,7 +32,7 @@ export function generationError(error: unknown) {
   if (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name))
     return "The image request timed out. Your brief and photos are saved. Try a lower quality or smaller image, or try again later.";
   return error instanceof Error
-    ? error.message
+    ? errorMessage(error)
     : "Could not generate your design. Please try again.";
 }
 

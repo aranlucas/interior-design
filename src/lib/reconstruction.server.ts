@@ -1,7 +1,7 @@
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { minPackedPoints, packedSuffix, packPoints, type ScenePreview } from "./dense-preview";
-import { aiConnection } from "./ai-provider.server";
+import { aiConnection, errorMessage } from "./ai-provider.server";
 import { modalConfigured, runModal } from "./modal-reconstruction.server";
 import { selectAiRoomPhotos, validateAiRoomLayout } from "./ai-room-layout";
 import { z } from "zod";
@@ -211,7 +211,7 @@ async function settle(
           : deadline.aborted
             ? "The 3D build reached its time limit. Try a smaller set of overlapping photos."
             : error instanceof Error && !("cmd" in error)
-              ? error.message
+              ? errorMessage(error)
               : job.mode === "ai-layout"
                 ? "The AI layout could not be completed. Try again with clearer photos of the same room."
                 : "The photos could not be reconstructed. Add more overlapping angles or help match photo details, then try again.";
