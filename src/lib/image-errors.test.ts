@@ -1,8 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { setTimeout } from "node:timers/promises";
+import { aiConfig } from "./ai-config.server";
 import { generationError, retryImageRequest } from "./image-errors.server";
 
 vi.mock("node:timers/promises", () => ({ setTimeout: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("./ai-config.server", () => ({ aiConfig: vi.fn() }));
 afterEach(() => {
   vi.clearAllMocks();
   vi.restoreAllMocks();
@@ -38,4 +40,16 @@ it("does not retry authentication or ambiguous server failures", async () => {
     expect(work).toHaveBeenCalledTimes(1);
   }
   expect(generationError({ statusCode: 403 })).toContain("organization verification");
+});
+it("keeps a provider's reason but never the key it repeats", () => {
+  vi.mocked(aiConfig).mockReturnValue({ openaiApiKey: "test-key" });
+  expect(generationError(new Error("Blocked by safety rules. Sent: Bearer test-key"))).toBe(
+    "Blocked by safety rules. Sent: Bearer [key]",
+  );
+});
+it("still reports the first error when the AI settings are invalid", () => {
+  vi.mocked(aiConfig).mockImplementation(() => {
+    throw new Error("Invalid Roomform ai.json.");
+  });
+  expect(generationError(new Error("A room photo is missing."))).toBe("A room photo is missing.");
 });
