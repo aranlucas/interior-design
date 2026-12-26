@@ -59,11 +59,6 @@ export async function signIn(
       .sign(options.badSignature ? (await generateKeyPair(alg)).privateKey : keys[alg].privateKey);
   vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
     const auth = new Headers(init?.headers).get("authorization");
-    const url = new URL(String(input));
-    if (url.pathname === "/api/auth/oauth2/authorize") {
-      params = url.searchParams;
-      return new Response(null, { status: 302 });
-    }
     switch (String(input)) {
       case issuer + "/.well-known/openid-configuration":
         return Response.json({
@@ -114,6 +109,7 @@ export async function signIn(
   });
   const start = await login();
   const url = new URL(start.headers.get("location")!);
+  params = url.searchParams;
   expect(url.searchParams.get("redirect_uri")).toBe(origin + "/api/auth/callback/sidequest");
   expect(url.searchParams.get("code_challenge_method")).toBe("S256");
   expect(url.searchParams.get("nonce")).toBeTruthy();

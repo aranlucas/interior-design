@@ -140,12 +140,6 @@ it("accepts the documented Railway callback", async () => {
 it("starts production sign-in at shared Better Auth with the registered Railway callback", async () => {
   vi.stubEnv("APP_URL", "https://roomform.up.railway.app");
   const issuer = "https://auth.aranlucas.workers.dev/api/auth";
-  const authorize = vi.fn((url: URL) => {
-    expect(url.searchParams.get("redirect_uri")).toBe(
-      "https://roomform.up.railway.app/api/auth/callback/sidequest",
-    );
-    return Response.json({ redirect: true, url: "/auth/sign-in?sig=signed" });
-  });
   vi.stubGlobal("fetch", async (input: URL | string) => {
     if (String(input) === issuer + "/.well-known/openid-configuration")
       return Response.json({
@@ -156,18 +150,39 @@ it("starts production sign-in at shared Better Auth with the registered Railway 
         jwks_uri: issuer + "/jwks",
         id_token_signing_alg_values_supported: ["RS256"],
       });
-    const url = new URL(input);
-    if (url.origin + url.pathname === issuer + "/oauth2/authorize") return authorize(url);
     throw new Error("Unexpected provider request");
   });
   const { login } = await import("./auth.server");
   const response = await login();
-  expect(authorize).toHaveBeenCalledOnce();
   expect(response.status).toBe(302);
-  expect(response.headers.get("location")).toBe(
-    "https://auth.aranlucas.workers.dev/auth/sign-in?sig=signed",
+  const url = new URL(response.headers.get("location")!);
+  expect(url.origin + url.pathname).toBe(issuer + "/oauth2/authorize");
+  expect(url.searchParams.get("redirect_uri")).toBe(
+    "https://roomform.up.railway.app/api/auth/callback/sidequest",
   );
 });
+
+it.each([
+  "https://untrusted.example/oauth2/authorize",
+  "https://auth.aranlucas.workers.dev/auth/sign-in",
+])(
+  "rejects an unexpected authorization endpoint before redirecting the browser to %s",
+  async (endpoint) => {
+    const issuer = "https://auth.aranlucas.workers.dev/api/auth";
+    vi.stubGlobal("fetch", async () =>
+      Response.json({
+        issuer,
+        authorization_endpoint: endpoint,
+        token_endpoint: issuer + "/oauth2/token",
+        userinfo_endpoint: issuer + "/oauth2/userinfo",
+        jwks_uri: issuer + "/jwks",
+        id_token_signing_alg_values_supported: ["RS256"],
+      }),
+    );
+    const { login } = await import("./auth.server");
+    await expect(login()).rejects.toThrow(/discovery/);
+  },
+);
 
 it("keeps independent sessions for the same shared identity and revokes only the signed-out browser", async () => {
   const first = await signedRequest("Owner");

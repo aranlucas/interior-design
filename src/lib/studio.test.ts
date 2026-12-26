@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { designInput, roomName, roomUpdate } from "./validation";
-import { user, authorizationRedirect } from "./auth.server";
+import { user } from "./auth.server";
 import { configureAuth, signedRequest } from "./mock-oidc";
 const dir = mkdtempSync(join(tmpdir(), "roomform-"));
 beforeAll(() => {
@@ -225,37 +225,6 @@ describe("private studio", () => {
         starred: true,
       }),
     ).toMatchObject({ starred: true });
-  });
-});
-
-describe("Better Auth browser handoff", () => {
-  it("opens the signed sign-in page supplied by the provider JSON response", async () => {
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        Response.json({ redirect: true, url: "/auth/sign-in?sig=provider-signed" }),
-      );
-    try {
-      expect(
-        await authorizationRedirect(new URL("https://auth.example/api/auth/oauth2/authorize")),
-      ).toBe("https://auth.example/auth/sign-in?sig=provider-signed");
-    } finally {
-      fetchMock.mockRestore();
-    }
-  });
-  it("rejects external destinations from the authorization response", async () => {
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        Response.json({ redirect: true, url: "https://untrusted.example/auth/sign-in" }),
-      );
-    try {
-      await expect(
-        authorizationRedirect(new URL("https://auth.example/api/auth/oauth2/authorize")),
-      ).rejects.toThrow("unexpected login destination");
-    } finally {
-      fetchMock.mockRestore();
-    }
   });
 });
 
