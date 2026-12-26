@@ -27,7 +27,7 @@ Preconditions: Doctor passed and the helpers in [README.md](README.md) are defin
 2. Restart the server. Expect `doctor 0`, the brief `COSTLY`, `1`, and the budget message again.
 
    ```sh
-   v_restart() { v_ready && CHECKED= && kill $APP && while kill -0 $APP 2> /dev/null; do sleep 0.2; done && v_serve && v_doctor; }
+   v_restart() { v_ready && CHECKED= && v_scan restart && while kill -0 "$APP" 2> /dev/null; do sleep 0.2; done && v_serve && v_doctor; }
    v_restart; echo "doctor $?"; v_open; v_page "return page.getByRole('textbox', { name: 'Brief', exact: true }).inputValue()"; v_count
    v_press 'Generate image'; v_text 'You have reached the image budget of $10.00'
    ```
