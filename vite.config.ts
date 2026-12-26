@@ -20,6 +20,9 @@ export default defineConfig(({ command }) => {
       nitro({ preset: "node-server", compressPublicAssets: { gzip: true, brotli: true } }),
       react(),
     ],
-    server: local ? { allowedHosts: [new URL(ENV.APP_URL).hostname] } : undefined,
+    server:
+      command === "serve" && ENV.APP_URL
+        ? { allowedHosts: [new URL(ENV.APP_URL).hostname] }
+        : undefined,
   };
 });
