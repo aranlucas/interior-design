@@ -148,7 +148,8 @@ export async function login() {
   return new Response(null, {
     status: 302,
     headers: {
-      Location: await authorizationRedirect(url),
+      // Only the browser can send the existing Shared Auth session to the issuer.
+      Location: url.href,
       "Cache-Control": "no-store",
       "Set-Cookie": setCookie(loginCookie, loginToken, 600),
     },
@@ -237,33 +238,4 @@ export async function callback(req: Request) {
   headers.append("Set-Cookie", setCookie(sessionCookie, token, sessionSeconds));
   headers.set("Location", "/");
   return new Response(null, { status: 302, headers });
-}
-
-// Better Auth returns a signed login destination as JSON for a signed-out authorization request.
-// Resolve that handoff on the server so a normal browser navigation reaches the login UI.
-export async function authorizationRedirect(url: URL): Promise<string> {
-  const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(15_000) });
-  if (
-    response.status === 200 &&
-    response.headers.get("content-type")?.includes("application/json")
-  ) {
-    const data: unknown = await response.json();
-    if (
-      data &&
-      typeof data === "object" &&
-      "redirect" in data &&
-      data.redirect === true &&
-      "url" in data &&
-      typeof data.url === "string"
-    ) {
-      const destination = new URL(data.url, url);
-      if (destination.origin !== url.origin || !destination.pathname.startsWith("/auth/"))
-        throw new Error("Auth returned an unexpected login destination.");
-      return destination.href;
-    }
-    throw new Error("Auth did not return a login destination.");
-  }
-  if (!response.ok && response.status !== 302 && response.status !== 303)
-    throw new Error("Auth is temporarily unavailable. Please try again.");
-  return url.href;
 }
