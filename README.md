@@ -1,8 +1,10 @@
 # Roomform
 
-An interior design studio built with TanStack Start, React, Vercel AI SDK, and OpenAI image editing. [Roomform](https://roomform.up.railway.app) runs as one Railway service with SQLite on a persistent volume.
+[Open Roomform](https://roomform.lucasarango.space/) (invited accounts) · [Start a local studio](#development) (no sign-in)
 
-Create a room, upload photos, collect product references, and generate or refine a photorealistic visualization from photos, a 3D guide, or no photo at all.
+Upload room photos, collect product references and try different layouts or finishes. Start from a photo, a 3D guide or a written brief. Roomform uses TanStack Start, React, the Vercel AI SDK and OpenAI image editing. The hosted studio runs on Railway with SQLite on a persistent volume.
+
+![A pencil sketch of a room resolves into a sunlit interior with an olive armchair.](public/cover.jpg)
 
 Pixel dimensions are never physical measurements, 3D reconstructions have no known physical scale, and AI output does not guarantee product fit.
 
@@ -52,9 +54,9 @@ Set `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` on the server; the same names in G
 
 ## Authentication
 
-Roomform uses [shared Better Auth](https://auth.aranlucas.workers.dev) as its sole identity provider. In [Auth operator](https://auth.aranlucas.workers.dev/account/operator), create a confidential web client with authorization code, HTTP Basic (`client_secret_basic`), PKCE and `openid profile email`. Register exactly `<APP_URL>/api/auth/callback/sidequest`, where `APP_URL` is a non-loopback HTTPS origin.
+Roomform uses [shared Better Auth](https://auth.lucasarango.space) as its sole identity provider. In [Auth operator](https://auth.lucasarango.space/account/operator), create a confidential web client with authorization code, HTTP Basic (`client_secret_basic`), PKCE and `openid profile email`. Register exactly `<APP_URL>/api/auth/callback/sidequest`, where `APP_URL` is a non-loopback HTTPS origin.
 
-Set `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, `APP_URL` and a stable random `SESSION_SECRET` of at least 32 characters. Set `ALLOWED_USER_SUBS` to the exact shared Auth user IDs, separated by spaces or commas. To find yours, open [your session](https://auth.aranlucas.workers.dev/api/auth/get-session) and copy only `user.id`; keep the rest private. A missing or empty list admits nobody.
+Set `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, `APP_URL` and a stable random `SESSION_SECRET` of at least 32 characters. Set `ALLOWED_USER_SUBS` to the exact shared Auth user IDs, separated by spaces or commas. To find yours, open [your session](https://auth.lucasarango.space/api/auth/get-session) and copy only `user.id`; keep the rest private. A missing or empty list admits nobody.
 
 ## Railway
 
