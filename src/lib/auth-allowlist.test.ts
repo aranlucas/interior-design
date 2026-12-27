@@ -213,3 +213,20 @@ it("keeps production sign-in and writes on the same approved Roomform origin", a
   expect(callbackUrl(new Request("https://other.lucasarango.space")).origin).toBe(canonical);
   expect(() => sameOrigin(new Request(alias, { headers: { origin: canonical } }))).toThrow();
 });
+
+it("recognizes the exact external host behind Railway TLS termination", async () => {
+  const canonical = "https://roomform.up.railway.app";
+  const alias = "https://roomform.lucasarango.space";
+  vi.stubEnv("APP_URL", canonical);
+  const { callbackUrl, sameOrigin } = await import("./auth.server");
+  const req = new Request("http://roomform.lucasarango.space/api/auth/login", {
+    headers: { host: "roomform.lucasarango.space", origin: alias },
+  });
+  expect(callbackUrl(req).href).toBe(alias + "/api/auth/callback/sidequest");
+  expect(() => sameOrigin(req)).not.toThrow();
+  const untrusted = new Request("http://other.example/", {
+    headers: { "x-forwarded-host": "roomform.lucasarango.space", origin: alias },
+  });
+  expect(callbackUrl(untrusted).origin).toBe(canonical);
+  expect(() => sameOrigin(untrusted)).toThrow();
+});

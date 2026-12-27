@@ -28,9 +28,11 @@ export const appUrl = () => {
 };
 function browserOrigin(req?: Request) {
   const canonical = appUrl();
-  const alias = "https://roomform.lucasarango.space";
-  if (canonical === "https://roomform.up.railway.app" && req && new URL(req.url).origin === alias)
-    return alias;
+  // Railway terminates TLS before the request reaches the Node server.
+  if (canonical === "https://roomform.up.railway.app" && req) {
+    const host = req.headers.get("host") ?? new URL(req.url).host;
+    if (host === "roomform.lucasarango.space") return "https://roomform.lucasarango.space";
+  }
   return canonical;
 }
 export function callbackUrl(req?: Request) {
