@@ -199,3 +199,17 @@ it("keeps independent sessions for the same shared identity and revokes only the
   expect(await user(second)).toMatchObject({ sub: "Owner" });
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it("keeps production sign-in and writes on the same approved Roomform origin", async () => {
+  const canonical = "https://roomform.up.railway.app";
+  const alias = "https://roomform.lucasarango.space";
+  vi.stubEnv("APP_URL", canonical);
+  const { callbackUrl, sameOrigin } = await import("./auth.server");
+  for (const origin of [alias, canonical]) {
+    const req = new Request(origin, { headers: { origin } });
+    expect(callbackUrl(req).origin).toBe(origin);
+    expect(() => sameOrigin(req)).not.toThrow();
+  }
+  expect(callbackUrl(new Request("https://other.lucasarango.space")).origin).toBe(canonical);
+  expect(() => sameOrigin(new Request(alias, { headers: { origin: canonical } }))).toThrow();
+});

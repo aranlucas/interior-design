@@ -26,8 +26,15 @@ export const appUrl = () => {
   if (!ENV.APP_URL) throw new Error("APP_URL is not configured.");
   return new URL(ENV.APP_URL).origin;
 };
-export function callbackUrl() {
-  const url = new URL("/api/auth/callback/sidequest", appUrl());
+function browserOrigin(req?: Request) {
+  const canonical = appUrl();
+  const alias = "https://roomform.lucasarango.space";
+  if (canonical === "https://roomform.up.railway.app" && req && new URL(req.url).origin === alias)
+    return alias;
+  return canonical;
+}
+export function callbackUrl(req?: Request) {
+  const url = new URL("/api/auth/callback/sidequest", browserOrigin(req));
   const host = url.hostname.replace(/^\[|\]$|\.$/g, "");
   if (
     url.protocol !== "https:" ||
@@ -92,7 +99,7 @@ export async function requireUser(req: Request) {
   return u;
 }
 export function sameOrigin(req: Request) {
-  if (req.headers.get("origin") !== appUrl())
+  if (req.headers.get("origin") !== browserOrigin(req))
     throw new Response("Origin not allowed.", { status: 403 });
 }
 function subjectAllowed(sub: string) {
@@ -130,8 +137,8 @@ function config() {
       });
     }));
 }
-export async function login() {
-  const redirect = callbackUrl();
+export async function login(req?: Request) {
+  const redirect = callbackUrl(req);
   const c = await config();
   const verifier = oidc.randomPKCECodeVerifier();
   const state = oidc.randomState();
@@ -165,7 +172,7 @@ async function identity(req: Request) {
     typeof p.nonce !== "string"
   )
     return "login_expired";
-  const url = callbackUrl();
+  const url = callbackUrl(req);
   url.search = new URL(req.url).search;
   // A callback from an older tab must not consume the current login cookie.
   if (url.searchParams.get("state") !== p.state) return "state_mismatch";
