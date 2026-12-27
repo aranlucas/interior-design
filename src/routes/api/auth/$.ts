@@ -7,7 +7,7 @@ export const Route = createFileRoute("/api/auth/$")({
       GET: ({ request }) =>
         handle(async () => {
           const path = new URL(request.url).pathname;
-          if (path === "/api/auth/login") return login();
+          if (path === "/api/auth/login") return login(request);
           if (path === "/api/auth/callback/sidequest") return callback(request);
           return new Response("Not found", { status: 404 });
         }),
