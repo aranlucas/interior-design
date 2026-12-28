@@ -45,3 +45,48 @@ it("keeps undo through a no-op and never revives discarded edits", () => {
   const discarded = reduceLayoutDraft(unchanged, layout);
   expect(reduceLayoutDraft(discarded, "undo").draft).toBe(layout);
 });
+
+function savingLayout() {
+  const edited = reduceLayoutDraft(initialLayoutDraft(exampleAiRoomLayout()), (draft) => ({
+    ...draft,
+    fixtures: [{ ...draft.fixtures[0], x: 1 }],
+  }));
+  return reduceLayoutDraft(edited, "saving");
+}
+
+it("keeps a move made during save and undoes it to the server's clean layout", () => {
+  const saving = savingLayout();
+  const moved = reduceLayoutDraft(saving, (draft) => ({
+    ...draft,
+    fixtures: [{ ...draft.fixtures[0], z: 4 }],
+  }));
+  const response = structuredClone(saving.draft);
+  const received = reduceLayoutDraft(moved, response);
+
+  expect(received.saved).toBe(response);
+  expect(received.draft).toBe(moved.draft);
+  expect(reduceLayoutDraft(received, "undo").draft).toBe(response);
+});
+
+it("keeps the latest undo step across a late response and clears it on the next save", () => {
+  const saving = savingLayout();
+  const removed = reduceLayoutDraft(saving, (draft) => ({ ...draft, fixtures: [] }));
+  const scaled = reduceLayoutDraft(removed, (draft) => ({ ...draft, ceilingHeight: 3 }));
+  const received = reduceLayoutDraft(scaled, structuredClone(saving.draft));
+  expect(reduceLayoutDraft(received, "undo").draft).toBe(removed.draft);
+
+  const response = structuredClone(scaled.draft);
+  const saved = reduceLayoutDraft(reduceLayoutDraft(received, "saving"), response);
+  expect(saved).toEqual(initialLayoutDraft(response));
+  expect(saved.draft).toBe(response);
+});
+
+it("retains edits after a failed save and lets discard restore the original layout", () => {
+  const saving = savingLayout();
+  const removed = reduceLayoutDraft(saving, (draft) => ({ ...draft, fixtures: [] }));
+  const failed = reduceLayoutDraft(removed, "failed");
+  expect(failed.submitted).toBeUndefined();
+  expect(failed.draft).toBe(removed.draft);
+  expect(reduceLayoutDraft(failed, "undo").draft).toBe(saving.draft);
+  expect(reduceLayoutDraft(failed, saving.saved)).toEqual(initialLayoutDraft(saving.saved));
+});

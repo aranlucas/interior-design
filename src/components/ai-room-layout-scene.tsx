@@ -53,7 +53,6 @@ export default function AiRoomLayoutScene({
     layout,
     initialLayoutDraft,
   );
-  if (saved !== layout) setDraft(layout);
   const dirty = draft !== layout;
   const [inferred, setInferred] = useState(true),
     [fixtures, setFixtures] = useState(true),
@@ -62,6 +61,10 @@ export default function AiRoomLayoutScene({
     [selection, setSelection] = useState<Selection>(),
     [fov, setFov] = useState(40);
   const [captured, setCaptured] = useState<RoomGuide>();
+  if (saved !== layout) {
+    setDraft(layout);
+    setCaptured(undefined);
+  }
   const { host, view, zoom, keyboard } = useAiRoomView({
     draft,
     editing,
@@ -180,7 +183,6 @@ export default function AiRoomLayoutScene({
         setSelection={setSelection}
         products={products}
         onSave={onSave}
-        onSaved={() => setCaptured(undefined)}
       />
       <GuideCapture
         disabled={disabled || !!error}
@@ -218,7 +220,6 @@ type EditorProps = {
   setSelection: React.Dispatch<React.SetStateAction<Selection | undefined>>;
   products: PlaceableProduct[];
   onSave: (layout: AiRoomLayout) => Promise<void>;
-  onSaved: () => void;
 };
 function LayoutEditor({
   layout,
@@ -231,7 +232,6 @@ function LayoutEditor({
   setSelection,
   products,
   onSave,
-  onSaved,
 }: EditorProps) {
   const dirty = draft !== layout;
   const [saving, setSaving] = useState(false),
@@ -304,12 +304,13 @@ function LayoutEditor({
   const currentWall = wallLength(draft, draft.walls[scaleWall]?.edgeIndex ?? 0);
   const targetMeters = Number(scaleMeters);
   async function save() {
+    setDraft("saving");
     setSaving(true);
     setSaveError("");
     try {
       await onSave(draft);
-      onSaved();
     } catch (e) {
+      setDraft("failed");
       setSaveError(e instanceof Error ? e.message : "Could not save the layout edits.");
     } finally {
       setSaving(false);
