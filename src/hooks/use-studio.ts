@@ -370,6 +370,20 @@ export function useStudio(roomId: string) {
     });
     return queryClient.invalidateQueries({ queryKey: generationOptions().queryKey });
   }
+  async function startJob(submit: () => Promise<unknown>, failure: string) {
+    setStarting(true);
+    setError("");
+    try {
+      await queryClient.cancelQueries({ queryKey: generationOptions().queryKey });
+      await submit();
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : failure);
+      return false;
+    } finally {
+      setStarting(false);
+    }
+  }
   async function generate(options?: {
     fillGaps?: boolean;
     roomGuide?: RoomGuide;
@@ -377,50 +391,35 @@ export function useStudio(roomId: string) {
   }) {
     if (!room) return;
     if (!base && mode !== "freestyle") return;
-    setStarting(true);
-    setError("");
-    try {
-      await queryClient.cancelQueries({ queryKey: generationOptions().queryKey });
-      const photoLess = mode === "freestyle" || (refine && !!active && !active.baseId);
-      await generationMutation.mutateAsync({
-        roomId: room.id,
-        baseId: photoLess ? undefined : base?.id,
-        notes: getDraft().notes,
-        style: getDraft().style,
-        assetIds: options?.assetIds ?? selected,
-        previousDesignId: refine ? active?.id : undefined,
-        mode,
-        count,
-        orientation,
-        measurements,
-        people,
-        lighting,
-        fillGaps: options?.fillGaps,
-        roomGuide: options?.roomGuide,
-        imageSettings,
-      });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Generation failed.");
-    } finally {
-      setStarting(false);
-    }
+    const photoLess = mode === "freestyle" || (refine && !!active && !active.baseId);
+    await startJob(
+      () =>
+        generationMutation.mutateAsync({
+          roomId: room.id,
+          baseId: photoLess ? undefined : base?.id,
+          notes: getDraft().notes,
+          style: getDraft().style,
+          assetIds: options?.assetIds ?? selected,
+          previousDesignId: refine ? active?.id : undefined,
+          mode,
+          count,
+          orientation,
+          measurements,
+          people,
+          lighting,
+          fillGaps: options?.fillGaps,
+          roomGuide: options?.roomGuide,
+          imageSettings,
+        }),
+      "Generation failed.",
+    );
   }
   async function renderFinal(design: Pick<Design, "id">) {
     if (!room) return;
-    setStarting(true);
-    setError("");
-    try {
-      await queryClient.cancelQueries({ queryKey: generationOptions().queryKey });
-      await generationMutation.mutateAsync({
-        roomId: room.id,
-        designId: design.id,
-        final: true,
-      });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "The final render failed.");
-    } finally {
-      setStarting(false);
-    }
+    await startJob(
+      () => generationMutation.mutateAsync({ roomId: room.id, designId: design.id, final: true }),
+      "The final render failed.",
+    );
   }
   async function submitEdit(
     design: Pick<Design, "id">,
@@ -429,25 +428,16 @@ export function useStudio(roomId: string) {
     assetIds: string[] = [],
   ): Promise<boolean> {
     if (!room) return false;
-    setStarting(true);
-    setError("");
-    try {
-      await queryClient.cancelQueries({ queryKey: generationOptions().queryKey });
-      const data = new FormData();
-      data.set("roomId", room.id);
-      data.set("designId", design.id);
-      data.set("prompt", instruction);
-      data.set("mask", mask, "mask.png");
-      for (const id of assetIds) data.append("assetIds", id);
+    const data = new FormData();
+    data.set("roomId", room.id);
+    data.set("designId", design.id);
+    data.set("prompt", instruction);
+    data.set("mask", mask, "mask.png");
+    for (const id of assetIds) data.append("assetIds", id);
+    return startJob(async () => {
       const r = await api<{ jobId: string }>(studioUrls.editDesign, { method: "POST", body: data });
       await seedWatch(r.jobId);
-      return true;
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "The edit failed.");
-      return false;
-    } finally {
-      setStarting(false);
-    }
+    }, "The edit failed.");
   }
   async function toggleStarred(designId: string) {
     if (!room) return;
