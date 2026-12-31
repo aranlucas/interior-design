@@ -1,0 +1,5 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "extends": ["./node_modules/@aranlucas/oxforge/configs/recommended.json"],
+  "ignorePatterns": ["src/routeTree.gen.ts", "src/env.d.ts"]
+}

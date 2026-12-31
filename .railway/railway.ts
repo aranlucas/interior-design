@@ -1,6 +1,6 @@
 import { defineRailway, github, project, service, volume } from "railway/iac";
 
-export const buildCommand = "ROOMFORM_LOCAL=true npm run build";
+export const buildCommand = "ROOMFORM_LOCAL=true pnpm run build";
 
 export default defineRailway(() => {
   const roomformSqlite = volume("roomform-sqlite", {
@@ -11,7 +11,7 @@ export default defineRailway(() => {
   });
   const roomform = service("roomform", {
     source: github("aranlucas/interior-design", { branch: "main", checkSuites: false }),
-    start: "npm start",
+    start: "pnpm start",
     healthcheck: "/api/health",
     healthcheckTimeout: 120,
     build: {

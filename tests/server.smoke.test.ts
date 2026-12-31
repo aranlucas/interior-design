@@ -24,8 +24,8 @@ async function freePort() {
 beforeAll(async () => {
   const port = await freePort();
   origin = `http://127.0.0.1:${port}`;
-  server = spawn("npm", ["start"], {
-    // npm, Varlock and Node share a process group, so teardown can stop all three.
+  server = spawn("pnpm", ["start"], {
+    // pnpm, Varlock and Node share a process group, so teardown can stop all three.
     detached: true,
     env: {
       PATH: process.env.PATH,

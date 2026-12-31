@@ -1,0 +1,4 @@
+# Keep optional native and postinstall helpers disabled in development and CI.
+allowBuilds:
+  "cbor-extract": false
+  "protobufjs": false

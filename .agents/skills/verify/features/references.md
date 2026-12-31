@@ -46,4 +46,4 @@ Preconditions: Doctor passed and the helpers in [README.md](README.md) are defin
 
 ## Gotchas
 
-- A successful import needs a public website, so it stays unverified here. So does a public name that points to a private address. `npx vitest run --project unit src/lib/product-import.test.ts` covers both with stand-ins.
+- A successful import needs a public website, so it stays unverified here. So does a public name that points to a private address. `pnpm exec vitest run --project unit src/lib/product-import.test.ts` covers both with stand-ins.

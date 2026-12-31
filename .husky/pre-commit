@@ -1,0 +1,3 @@
+# Check existing code for correctness. Apply the complete Oxforge preset to new files.
+pnpm exec lint-staged
+pnpm exec lint-staged --config lint-staged.new.json --diff-filter=A

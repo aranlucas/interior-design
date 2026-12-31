@@ -13,8 +13,8 @@ export default defineConfig({
         // A free, strict port: never test another server that happens to be running here.
         url: "http://127.0.0.1:0",
         command: {
-          executable: "npm",
-          args: ["run", "dev:local", "--", "--port", "{port}", "--strictPort"],
+          executable: "pnpm",
+          args: ["run", "dev:local", "--port", "{port}", "--strictPort"],
           env: ({ services }) => ({
             APP_URL: "http://127.0.0.1:{port}",
             DATA_DIR: ".data/e2e",
