@@ -7,7 +7,7 @@ import {
   type SetStateAction,
 } from "react";
 import { cameraInput } from "../lib/camera-input";
-import { observeSceneSize, sceneRender } from "../lib/scene-render";
+import { mountRenderer, observeSceneSize, sceneRender } from "../lib/scene-render";
 import type { RoomGuide } from "../lib/room-guide";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -88,24 +88,24 @@ export function useAiRoomView({
   }, [bounds, editing]);
   useEffect(() => {
     const element = host.current!;
-    let renderer: THREE.WebGLRenderer;
+    let mounted: ReturnType<typeof mountRenderer>;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true });
+      mounted = mountRenderer(element, () => {
+        setError("The 3D view was interrupted. Reload to restore the saved AI layout.");
+      });
     } catch {
       setError(
         "3D needs WebGL. Enable hardware acceleration or try another browser. The estimated layout has been saved.",
       );
       return;
     }
+    const { renderer, unmount } = mounted;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
-    renderer.setClearColor("#eeede9");
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
     // The light and shadow casters stay fixed during orbit, zoom and camera changes.
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.type = THREE.PCFShadowMap;
-    element.appendChild(renderer.domElement);
     const scene = new THREE.Scene(),
       camera = new THREE.PerspectiveCamera(40, 1, 0.01, 500);
     scene.add(new THREE.HemisphereLight("#ffffff", "#c4b9a3", 1.8));
@@ -197,11 +197,6 @@ export function useAiRoomView({
         fit();
       } else render();
     };
-    const lost = (event: Event) => {
-      event.preventDefault();
-      setError("The 3D view was interrupted. Reload to restore the saved AI layout.");
-    };
-    renderer.domElement.addEventListener("webglcontextlost", lost);
 
     // Edit mode: click selects a fixture or product; dragging moves it across the floor.
     const raycaster = new THREE.Raycaster(),
@@ -317,14 +312,11 @@ export function useAiRoomView({
       model.current?.dispose();
       model.current = null;
       sun.shadow.dispose();
-      renderer.domElement.removeEventListener("webglcontextlost", lost);
       renderer.domElement.removeEventListener("pointerdown", down, { capture: true });
       renderer.domElement.removeEventListener("pointermove", move);
       renderer.domElement.removeEventListener("pointerup", up);
       renderer.domElement.removeEventListener("pointercancel", up);
-      renderer.dispose();
-      renderer.forceContextLoss();
-      renderer.domElement.remove();
+      unmount();
     };
   }, [setSelection, setDraft, setError, setFov]);
   useEffect(() => {

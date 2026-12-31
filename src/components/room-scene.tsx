@@ -1,5 +1,5 @@
 import { cameraInput } from "../lib/camera-input";
-import { observeSceneSize, sceneRender } from "../lib/scene-render";
+import { mountRenderer, observeSceneSize, sceneRender } from "../lib/scene-render";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import * as THREE from "three";
@@ -35,18 +35,20 @@ export function RoomScene({
 
   useEffect(() => {
     const element = host.current!;
-    let renderer: THREE.WebGLRenderer;
+    let mounted: ReturnType<typeof mountRenderer>;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true });
+      mounted = mountRenderer(element, () => {
+        setError(
+          "The 3D view was interrupted. Reload the page to restore it; save your layout first.",
+        );
+      });
     } catch {
       setError(
         "3D needs WebGL. Enable hardware acceleration or try another browser. You can still set and save your room below.",
       );
       return;
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setClearColor("#eeede9");
-    element.appendChild(renderer.domElement);
+    const { renderer, unmount } = mounted;
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 500);
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -85,13 +87,6 @@ export function RoomScene({
       render();
     };
     controls.addEventListener("change", render);
-    const lost = (event: Event) => {
-      event.preventDefault();
-      setError(
-        "The 3D view was interrupted. Reload the page to restore it; save your layout first.",
-      );
-    };
-    renderer.domElement.addEventListener("webglcontextlost", lost);
     const room = createManualRoom(
       render,
       setTextureError,
@@ -106,11 +101,8 @@ export function RoomScene({
       controls.removeEventListener("change", render);
       controls.dispose();
       cancel();
-      renderer.domElement.removeEventListener("webglcontextlost", lost);
       room.dispose();
-      renderer.dispose();
-      renderer.forceContextLoss();
-      renderer.domElement.remove();
+      unmount();
     };
   }, []);
 

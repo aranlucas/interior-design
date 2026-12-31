@@ -1,3 +1,25 @@
+import { WebGLRenderer } from "three";
+
+/** Mount a canvas in `element`. Throws when WebGL is unavailable. */
+export function mountRenderer(element: HTMLElement, onLost: () => void) {
+  const renderer = new WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setClearColor("#eeede9");
+  element.appendChild(renderer.domElement);
+  const lost = (event: Event) => {
+    event.preventDefault();
+    onLost();
+  };
+  renderer.domElement.addEventListener("webglcontextlost", lost);
+  const unmount = () => {
+    renderer.domElement.removeEventListener("webglcontextlost", lost);
+    renderer.dispose();
+    renderer.forceContextLoss();
+    renderer.domElement.remove();
+  };
+  return { renderer, unmount };
+}
+
 // Controls, resize observers, and texture loads can all invalidate the same frame.
 export function sceneRender(draw: () => void) {
   let frame: number | undefined;
