@@ -5,7 +5,7 @@ const distance = z.number().min(0).max(30);
 const extent = z.number().min(0.1).max(15);
 const yaw = z.number().min(-180).max(180);
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
-export const roomMaterial = z.enum([
+const roomMaterial = z.enum([
   "paint",
   "wood",
   "tile",
@@ -126,16 +126,14 @@ export const aiRoomLayoutInput = z.object({
   cameras: z.array(camera).max(8),
 });
 /** Stored layouts: older builds have no cameras; client-placed products exist only after edits. */
-export const storedAiRoomLayout = z.object({
+const storedAiRoomLayout = z.object({
   ...layoutShape(roomMaterial.optional()),
   cameras: z.array(camera).max(8).optional(),
   products: z.array(product).max(10).optional(),
 });
 /** Stored plan coordinates: +x is right when facing +z; convert before Three.js rendering. */
 export type AiRoomLayout = z.infer<typeof storedAiRoomLayout>;
-export type AiRoomFixture = AiRoomLayout["fixtures"][number];
 export type AiRoomCamera = NonNullable<AiRoomLayout["cameras"]>[number];
-export type AiRoomProduct = NonNullable<AiRoomLayout["products"]>[number];
 
 export function footprintArea(points: AiRoomLayout["footprint"]) {
   return (
@@ -288,19 +286,11 @@ export function validateAiRoomLayout(value: unknown, photoCount: number): AiRoom
     )
       throw new Error("AI-estimated openings overlap on the same wall.");
   }
-  const inside = (p: (typeof points)[number]) => {
-    let result = false;
-    for (let i = 0; i < points.length; i++) {
-      const a = points[i],
-        b = points[(i + 1) % points.length];
-      if (onSegment(a, b, p)) return true;
-      if (a.z > p.z !== b.z > p.z && p.x < ((b.x - a.x) * (p.z - a.z)) / (b.z - a.z) + a.x)
-        result = !result;
-    }
-    return result;
-  };
+  const inside = (p: (typeof points)[number]) =>
+    points.some((a, i) => onSegment(a, points[(i + 1) % points.length], p)) ||
+    polygonContains(points, p.x, p.z);
   const footprintBoxes = [
-    ...layout.fixtures.map((f) => ({ ...f, bottom: f.bottom })),
+    ...layout.fixtures,
     ...(layout.products ?? []).map((p) => ({ ...p, bottom: 0 })),
   ];
   for (const fixture of footprintBoxes) {

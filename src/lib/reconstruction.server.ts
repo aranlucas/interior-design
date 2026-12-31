@@ -140,7 +140,7 @@ async function settle(
     );
     const options = {
       measurements: room.measurements,
-      photos: room.assets.filter((a) => a.kind === "room"),
+      photos,
       matches,
       loadPhoto: load,
       signal: AbortSignal.any([controller.signal, deadline]),
@@ -231,7 +231,7 @@ export function cancelRoomReconstruction(owner: string, roomId: string, jobId?: 
       build.controller.abort();
   }
 }
-export const aiLayoutEditInput = z.object({
+const aiLayoutEditInput = z.object({
   roomId: z.uuid(),
   resultId: z.uuid(),
   layout: z.unknown(),

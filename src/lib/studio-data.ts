@@ -17,7 +17,7 @@ import { createFormControl } from "react-hook-form";
 import type { DesignChange, RoomFields, RoomSummary } from "./types";
 import type { StudioRoom } from "./design-history";
 
-export const summariesCollection = collectionOptions("room-summaries", (client) =>
+const summariesCollection = collectionOptions("room-summaries", (client) =>
   queryCollectionOptions({
     id: "room-summaries",
     ...roomsOptions(),
@@ -25,7 +25,7 @@ export const summariesCollection = collectionOptions("room-summaries", (client) 
     getKey: (room) => room.id,
   }),
 );
-export const roomCollection = (id: string) =>
+const roomCollection = (id: string) =>
   collectionOptions(`room:${id}`, (client) =>
     queryCollectionOptions({
       id: `room:${id}`,
@@ -43,7 +43,7 @@ export const studioRoomQuery = (id: string) => ({
   queryKey: ["studio", "selected-room", id] as const,
   query: (q: InitialQueryBuilder) => q.from({ room: roomCollection(id) }).findOne(),
 });
-export type RoomDraft = Pick<StudioRoom, "notes" | "style"> & {
+type RoomDraft = Pick<StudioRoom, "notes" | "style"> & {
   imageSettings: ImageSettings;
   status: "Saving…" | "Saved" | "";
 };

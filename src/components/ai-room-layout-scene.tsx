@@ -27,7 +27,7 @@ import {
 import { parseDimensions } from "../lib/scale";
 import type { RoomGuide } from "../lib/room-guide";
 
-export type PlaceableProduct = { id: string; name: string; dimensions?: string };
+type PlaceableProduct = { id: string; name: string; dimensions?: string };
 
 const wrapYaw = (yaw: number) => ((((yaw + 180) % 360) + 360) % 360) - 180;
 const toMeters = (cm: number | undefined, fallback: number) =>
