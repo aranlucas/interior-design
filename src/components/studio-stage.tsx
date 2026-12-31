@@ -225,11 +225,7 @@ function StageTabs({
           )}
         </div>
       ) : (
-        <span className="stage-count">
-          {photos.length
-            ? `${photos.length} photo${photos.length > 1 ? "s" : ""}`
-            : "No photos yet"}
-        </span>
+        <span className="stage-count">No photos yet</span>
       )}
       {(photos.length > 0 || room.designs.length > 0) && (
         <span className="stage-count hide-sm">

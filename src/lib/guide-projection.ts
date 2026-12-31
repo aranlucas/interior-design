@@ -4,7 +4,7 @@ import { toSceneLayout } from "./ai-room-layout-geometry";
 import type { RoomGuideConstraints } from "./room-guide";
 
 type Capture = RoomGuideConstraints["capture"];
-export type ScreenBox = {
+type ScreenBox = {
   left: number;
   right: number;
   top: number;
@@ -19,7 +19,7 @@ const evidence = (item: { support: string; photoNumbers: number[] }) =>
     ? `visible in photo${item.photoNumbers.length === 1 ? "" : "s"} ${item.photoNumbers.join(", ")}`
     : "inferred";
 
-export function captureCamera(capture: Capture) {
+function captureCamera(capture: Capture) {
   const camera = new THREE.PerspectiveCamera(capture.camera.fov, capture.camera.aspect, 0.01, 500);
   camera.position.set(...capture.camera.position);
   camera.up.set(0, 1, 0);
@@ -30,7 +30,7 @@ export function captureCamera(capture: Capture) {
 }
 
 /** Normalized image-space bounds of world points (x right, y down, 0–1), or undefined if unseen. */
-export function screenBox(
+function screenBox(
   camera: THREE.PerspectiveCamera,
   points: THREE.Vector3[],
 ): ScreenBox | undefined {

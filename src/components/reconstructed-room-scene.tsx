@@ -1,5 +1,5 @@
 import { cameraInput } from "../lib/camera-input";
-import { observeSceneSize, sceneRender } from "../lib/scene-render";
+import { mountRenderer, observeSceneSize, sceneRender } from "../lib/scene-render";
 import { useEffect, useRef, useState } from "react";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import * as THREE from "three";
@@ -37,18 +37,18 @@ export default function ReconstructedRoomScene({
   useEffect(() => {
     if (!data) return;
     const element = host.current!;
-    let renderer: THREE.WebGLRenderer;
+    let mounted: ReturnType<typeof mountRenderer>;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true });
+      mounted = mountRenderer(element, () => {
+        setError("The 3D view was interrupted. Reload to restore your saved preview.");
+      });
     } catch {
       setError(
         "3D needs WebGL. Enable hardware acceleration or try another browser. Your reconstruction has been saved.",
       );
       return;
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setClearColor("#eeede9");
-    element.appendChild(renderer.domElement);
+    const { renderer, unmount } = mounted;
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -243,11 +243,6 @@ export default function ReconstructedRoomScene({
       fit(width / height);
       if (data.kind === "dense") photo(selected);
     };
-    const lost = (event: Event) => {
-      event.preventDefault();
-      setError("The 3D view was interrupted. Reload to restore your saved preview.");
-    };
-    renderer.domElement.addEventListener("webglcontextlost", lost);
     view.current = { camera, controls, render, fit, photo, fill };
     const observer = observeSceneSize(element, resize, render);
     return () => {
@@ -262,10 +257,7 @@ export default function ReconstructedRoomScene({
       material.dispose();
       cameraGeometry.dispose();
       cameraMaterial.dispose();
-      renderer.domElement.removeEventListener("webglcontextlost", lost);
-      renderer.dispose();
-      renderer.forceContextLoss();
-      renderer.domElement.remove();
+      unmount();
     };
   }, [data, sourceKeys]);
   useEffect(() => {

@@ -53,7 +53,7 @@ export function webpDimensions(bytes: Uint8Array) {
     return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
   }
 }
-export function imageDimensions(bytes: Uint8Array) {
+function imageDimensions(bytes: Uint8Array) {
   return jpegDimensions(bytes) ?? pngDimensions(bytes) ?? webpDimensions(bytes);
 }
 export const maxOutputPixels = 8_294_400;

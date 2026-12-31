@@ -25,7 +25,7 @@ export function toSceneLayout(layout: AiRoomLayout): AiRoomLayout {
 }
 
 /** Scene x = reflection - plan x (and back). Depends only on the footprint's x extent. */
-export function sceneReflection(layout: AiRoomLayout) {
+function sceneReflection(layout: AiRoomLayout) {
   const xs = layout.footprint.map((point) => point.x);
   return Math.min(...xs) + Math.max(...xs);
 }
@@ -45,7 +45,7 @@ export function scenePhotoCamera(camera: AiRoomCamera, aspect: number) {
   return { position, target, fov: THREE.MathUtils.clamp(fov, 20, 100) };
 }
 
-export const productColors = ["#4f7cac", "#8a5a9e", "#3f8f7a", "#b0624b", "#6b6fc4"];
+const productColors = ["#4f7cac", "#8a5a9e", "#3f8f7a", "#b0624b", "#6b6fc4"];
 
 // Edits clone the full plan. Compare its geometry only on committed edits, never
 // on pointer moves. All fields except the three adjustable pose values must match.
@@ -296,7 +296,11 @@ export function createAiRoomGroup(
       ) => {
         const piece = box(width, height, depth, partColor, object, material, rounded);
         piece.position.set(x, y, z);
-        return piece;
+      };
+      const legs = (size: number, height: number) => {
+        for (const x of [-1, 1])
+          for (const z of [-1, 1])
+            part(size, height, size, x * (w / 2 - size), height / 2, z * (d / 2 - size));
       };
       if (fixture.kind === "sofa" || fixture.kind === "armchair") {
         const arm = Math.min(w * (fixture.kind === "sofa" ? 0.12 : 0.18), 0.18),
@@ -328,13 +332,10 @@ export function createAiRoomGroup(
         continue;
       }
       if (fixture.kind === "chair") {
-        const seat = h * 0.45,
-          leg = Math.min(w, d) * 0.08;
+        const seat = h * 0.45;
         part(w, 0.05, d, 0, seat - 0.025, 0);
         part(w, h - seat, 0.05, 0, seat + (h - seat) / 2, -d / 2 + 0.025);
-        for (const x of [-1, 1])
-          for (const z of [-1, 1])
-            part(leg, seat - 0.05, leg, x * (w / 2 - leg), (seat - 0.05) / 2, z * (d / 2 - leg));
+        legs(Math.min(w, d) * 0.08, seat - 0.05);
         continue;
       }
       if (fixture.kind === "rug") {
@@ -351,19 +352,9 @@ export function createAiRoomGroup(
         continue;
       }
       if (fixture.kind === "table" || fixture.kind === "desk") {
-        const thickness = Math.min(h * 0.12, 0.07),
-          leg = Math.min(w, d) * 0.08;
+        const thickness = Math.min(h * 0.12, 0.07);
         part(w, thickness, d, 0, h - thickness / 2, 0);
-        for (const x of [-1, 1])
-          for (const z of [-1, 1])
-            part(
-              leg,
-              h - thickness,
-              leg,
-              x * (w / 2 - leg),
-              (h - thickness) / 2,
-              z * (d / 2 - leg),
-            );
+        legs(Math.min(w, d) * 0.08, h - thickness);
         continue;
       }
       const hasCounter =

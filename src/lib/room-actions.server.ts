@@ -113,7 +113,7 @@ export async function deleteDesign(
   });
 }
 
-export const PREVIEW_EDGE = 640;
+const PREVIEW_EDGE = 640;
 const PREVIEW_BYTES = 400_000;
 
 export async function previewBytes(file: FormDataEntryValue | null) {

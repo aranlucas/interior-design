@@ -86,41 +86,31 @@ function labelsComeFirst(text: string) {
   );
 }
 
-function labeledScan(text: string): Dimensions | undefined {
+function labeledScan(text: string): Dimensions {
   const result: Dimensions = {};
-  for (const [word, axis] of AXIS_WORDS) {
-    const match = text.match(new RegExp(`${word.source}[^\\d]{0,8}${NUM}\\s*${UNIT_GROUP}`, "i"));
+  function read(axis: Axis, pattern: RegExp) {
+    const match = text.match(pattern);
     const value = match ? toNumber(match[1]) : undefined;
     const cm = match ? unitToCm(match[2]) : undefined;
     if (value !== undefined && cm !== undefined) assign(result, axis, value * cm);
   }
+  for (const [word, axis] of AXIS_WORDS) {
+    read(axis, new RegExp(`${word.source}[^\\d]{0,8}${NUM}\\s*${UNIT_GROUP}`, "i"));
+  }
   for (const [letter, axis] of AXIS_LETTERS) {
-    const match = text.match(new RegExp(`\\b${letter}\\s*[:=]\\s*${NUM}\\s*${UNIT_GROUP}`, "i"));
-    const value = match ? toNumber(match[1]) : undefined;
-    const cm = match ? unitToCm(match[2]) : undefined;
-    if (value !== undefined && cm !== undefined) assign(result, axis, value * cm);
+    read(axis, new RegExp(`\\b${letter}\\s*[:=]\\s*${NUM}\\s*${UNIT_GROUP}`, "i"));
   }
   // Shops also put the letter last: 18"W x 24"D. "84 in w/ cushions" is not a width.
   for (const [letter, axis] of labelsComeFirst(text) ? [] : AXIS_LETTERS) {
-    const match = text.match(new RegExp(`${NUM}\\s*${UNIT_GROUP}\\s*${letter}\\b(?!/)`, "i"));
-    const value = match ? toNumber(match[1]) : undefined;
-    const cm = match ? unitToCm(match[2]) : undefined;
-    if (value !== undefined && cm !== undefined) assign(result, axis, value * cm);
+    read(axis, new RegExp(`${NUM}\\s*${UNIT_GROUP}\\s*${letter}\\b(?!/)`, "i"));
   }
   for (const [word, axis] of AXIS_POSTFIX) {
-    const match = text.match(new RegExp(`${NUM}\\s*${UNIT_GROUP}?\\s*${word.source}`));
-    const value = match ? toNumber(match[1]) : undefined;
-    const cm = match ? unitToCm(match[2]) : undefined;
-    if (value !== undefined && cm !== undefined) assign(result, axis, value * cm);
+    read(axis, new RegExp(`${NUM}\\s*${UNIT_GROUP}?\\s*${word.source}`));
   }
-  return result.widthCm !== undefined ||
-    result.depthCm !== undefined ||
-    result.heightCm !== undefined
-    ? result
-    : undefined;
+  return result;
 }
 
-function positionalScan(text: string, fallbackCmPerUnit?: number): Dimensions | undefined {
+function positionalScan(text: string): Dimensions | undefined {
   const separator = String.raw`\s*(?:[x×*]|by|,|;)\s*`;
   const match = text.match(
     new RegExp(
@@ -134,8 +124,7 @@ function positionalScan(text: string, fallbackCmPerUnit?: number): Dimensions | 
   const numbers = [match[1], match[3], match[5]];
   const units = [match[2], match[4], match[6]];
   // The unit is often stated once, after the last number: "211 × 88 × 83 cm".
-  const shared =
-    units.map(unitToCm).find((cm) => cm !== undefined) ?? unitToCm(match[7]) ?? fallbackCmPerUnit;
+  const shared = units.map(unitToCm).find((cm) => cm !== undefined) ?? unitToCm(match[7]);
   let count = 0;
   for (let i = 0; i < 3; i++) {
     const value = numbers[i] ? toNumber(numbers[i]) : undefined;
@@ -159,19 +148,12 @@ function joinFeetAndInches(text: string) {
   );
 }
 
-function scan(text: string, fallbackCmPerUnit?: number): Dimensions | undefined {
-  const labeled = labeledScan(text);
-  const positional = positionalScan(text, fallbackCmPerUnit);
-  if (!labeled) return positional;
-  if (!positional) return labeled;
-  return { ...positional, ...labeled };
-}
-
 /** Parses product dimension strings like "211 × 88 × 83 cm", "W:228cm D:98cm H:80cm" or `84 1/4"`. */
 export function parseDimensions(text: string | undefined): Dimensions | undefined {
   if (!text?.trim()) return undefined;
-  const result = scan(joinFeetAndInches(text));
-  return result && (result.widthCm || result.depthCm || result.heightCm) ? result : undefined;
+  const joined = joinFeetAndInches(text);
+  const result = { ...positionalScan(joined), ...labeledScan(joined) };
+  return result.widthCm || result.depthCm || result.heightCm ? result : undefined;
 }
 
 /** Parses room measurements like "4.2 × 3.6 m, ceiling 2.6 m" or "420 x 360 cm". */
@@ -183,7 +165,7 @@ function formatCm(value: number) {
   return `${Math.round(value)} cm`;
 }
 
-export function formatDimensions(dimensions: Dimensions): string {
+function formatDimensions(dimensions: Dimensions): string {
   return [
     dimensions.widthCm !== undefined ? `${formatCm(dimensions.widthCm)} wide` : undefined,
     dimensions.depthCm !== undefined ? `${formatCm(dimensions.depthCm)} deep` : undefined,

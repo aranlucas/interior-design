@@ -1,6 +1,6 @@
 import { parseRoomMeasurements } from "./scale";
 
-export const roomUnits = { m: 100, cm: 1, ft: 30.48, in: 2.54 } as const;
+const roomUnits = { m: 100, cm: 1, ft: 30.48, in: 2.54 } as const;
 export type RoomUnit = keyof typeof roomUnits;
 export type RoomSizeFields = { width: string; depth: string; height: string };
 

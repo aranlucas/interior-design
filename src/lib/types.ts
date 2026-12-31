@@ -49,7 +49,7 @@ export type Design = {
     lighting: string;
   };
 };
-export type RoomSurface = "back" | "right" | "front" | "left";
+type RoomSurface = "back" | "right" | "front" | "left";
 export type RoomModel = {
   width: number;
   depth: number;
