@@ -5,9 +5,9 @@ description: Verify Roomform by running the local studio against a stand-in imag
 
 # Verify Roomform
 
-`npm run verify` covers the suites. This drives the studio by hand, as a user would. Only the paid AI provider is a stand-in: the server, the jobs and the SQLite store are real. It needs no secrets.
+`pnpm run verify` covers the suites. This drives the studio by hand, as a user would. Only the paid AI provider is a stand-in: the server, the jobs and the SQLite store are real. It needs no secrets.
 
-Run everything from the repository root in one zsh or bash shell. It needs the Node version in `.node-version`, npm, `curl`, `jq`, `lsof` and Google Chrome.
+Run everything from the repository root in one zsh or bash shell. It needs the Node version in `.node-version`, pnpm, `curl`, `jq`, `lsof` and Google Chrome.
 
 ## Launch
 
@@ -120,7 +120,7 @@ v_launch() {
   mkdir -p "$RUN/home/.config/roomform" "$COPY" || return 1
   echo '{"browser":{"launchOptions":{"args":["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE *.localhost, EXCLUDE 127.0.0.1"]}}}' > "$RUN/browser.json"
   SUMS=$(v_sums "$REPO"); v_files | tar -C "$REPO" -cf "$RUN/copy.tar" -T - && tar -xf "$RUN/copy.tar" -C "$COPY" || return 1
-  (cd "$COPY" && v_iso npm ci && v_iso npm install --silent --prefix "$RUN/cli" @playwright/cli@0.1.27) > "$EVIDENCE/install.log" 2>&1 || { tail -20 "$EVIDENCE/install.log"; return 1; }
+  (cd "$COPY" && v_iso pnpm install --frozen-lockfile && v_iso npm install --silent --prefix "$RUN/cli" @playwright/cli@0.1.27) > "$EVIDENCE/install.log" 2>&1 || { tail -20 "$EVIDENCE/install.log"; return 1; }
   GATE=$(v_port); echo "{\"baseURL\":\"http://127.0.0.1:$GATE/v1\",\"apiKey\":\"$KEY\"}" > "$RUN/home/.config/roomform/ai.json"
   v_gateway > "$EVIDENCE/gateway.log" 2>&1 < /dev/null & GATEWAY=$!
   echo "$GATEWAY" > "$RUN/gateway.pid" || return 1
@@ -195,4 +195,4 @@ Expect `all processes stopped`. Cleanup checks the start time, command and worki
 
 ## Report
 
-Give each command, its answer and the output that proves the change. Say that the AI provider was a stand-in. If Launch failed, quote its log. Real image quality, shared sign-in, COLMAP and Modal builds, and the Railway deployment stay unverified. `npm run test:smoke` checks the production build and its sign-in wall.
+Give each command, its answer and the output that proves the change. Say that the AI provider was a stand-in. If Launch failed, quote its log. Real image quality, shared sign-in, COLMAP and Modal builds, and the Railway deployment stay unverified. `pnpm run test:smoke` checks the production build and its sign-in wall.

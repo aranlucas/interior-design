@@ -13,13 +13,13 @@ Pixel dimensions are never physical measurements, 3D reconstructions have no kno
 Use the Node version in `.node-version`.
 
 ```bash
-npm ci
-npm run dev:local   # no secrets or login
+pnpm install --frozen-lockfile
+pnpm run dev:local   # no secrets or login
 ```
 
 SQLite data defaults to `.data/`; override it with `DATA_DIR`. When using `tailscale serve`, set `APP_URL` to the exact browser origin.
 
-`npm run dev` gets development secrets from Infisical on macOS through Varlock's plugin, using a login in the Keychain (set up in the maintainer's homelab repo). Without that login, set `NO_INFISICAL=true` and supply the values in [`.env.schema`](.env.schema) yourself. It also needs `APP_URL` and `ALLOWED_USER_SUBS` (see [Authentication](#authentication)).
+`pnpm run dev` gets development secrets from Infisical on macOS through Varlock's plugin, using a login in the Keychain (set up in the maintainer's homelab repo). Without that login, set `NO_INFISICAL=true` and supply the values in [`.env.schema`](.env.schema) yourself. It also needs `APP_URL` and `ALLOWED_USER_SUBS` (see [Authentication](#authentication)).
 
 ## AI access
 
@@ -38,7 +38,7 @@ ZeroRouter receives photos, prompts, references and masks. For direct OpenAI acc
 Local photo reconstruction needs **COLMAP 4.x** (`brew install colmap`, or set `COLMAP_BIN`). The Railway configuration does not install it. To test the real engine, use a directory of overlapping photos:
 
 ```bash
-ROOMFORM_COLMAP_TEST_IMAGES=/absolute/path/to/photos npx vitest run src/lib/colmap-runner.integration.test.ts
+ROOMFORM_COLMAP_TEST_IMAGES=/absolute/path/to/photos pnpm exec vitest run src/lib/colmap-runner.integration.test.ts
 ```
 
 **Build on Modal** needs the private GPU worker, deployed once per workspace and again when its code changes:
@@ -71,7 +71,7 @@ Back up the volume, including SQLite's WAL files, before migrating, removing or 
 
 ## Validation
 
-Run `npm run test:e2e:install` once, then `npm run verify` (20–35 seconds). The browser tests never read your AI key or make a paid call. `verify` does not cover real AI providers, shared Auth sign-in, reconstruction, or a Railway deployment. When running `test:smoke` alone, first build with `ROOMFORM_LOCAL=true npm run build`.
+Run `pnpm run test:e2e:install` once, then `pnpm run verify` (20–35 seconds). The browser tests never read your AI key or make a paid call. `verify` does not cover real AI providers, shared Auth sign-in, reconstruction, or a Railway deployment. When running `test:smoke` alone, first build with `ROOMFORM_LOCAL=true pnpm run build`.
 
 `src/lib/generation-eval.integration.test.ts` compares prompt changes with real, billed generation; see its header.
 
@@ -82,3 +82,9 @@ python3 -m venv .data/stereo
 .data/stereo/bin/pip install modal==1.7.1 pycolmap==4.2.1 opencv-python-headless==5.1.0.95 pillow==11.3.0
 .data/stereo/bin/python scripts/gpu/test_dense.py
 ```
+
+## Local code checks
+
+Run `pnpm run lint` for repository-wide correctness checks. Husky checks staged
+source files and applies the complete Oxforge preset to new files. Use
+`pnpm run lint:strict` to see outstanding findings across existing files.

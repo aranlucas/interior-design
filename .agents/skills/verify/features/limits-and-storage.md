@@ -58,4 +58,4 @@ Preconditions: Doctor passed and the helpers in [README.md](README.md) are defin
 ## Gotchas
 
 - The budget belongs to the user, not to the room. Do step 3 before you drive another feature.
-- `dev:local` and this run have one user and no sign-in. `npm run test:smoke` checks the sign-in wall of the production build.
+- `dev:local` and this run have one user and no sign-in. `pnpm run test:smoke` checks the sign-in wall of the production build.

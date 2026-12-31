@@ -2,7 +2,7 @@
  * Opt-in image-quality evaluation. Makes real, paid OpenAI calls; never runs in CI.
  *
  *   ROOMFORM_EVAL_CASES=/abs/cases.json ROOMFORM_EVAL_OUT=/abs/out \
- *   ROOMFORM_EVAL_LABEL=$(git rev-parse --short HEAD) npx vitest run src/lib/generation-eval.integration.test.ts
+ *   ROOMFORM_EVAL_LABEL=$(git rev-parse --short HEAD) pnpm exec vitest run src/lib/generation-eval.integration.test.ts
  *
  * cases.json: [{ "name", "roomType", "mode", "notes", "style", "measurements"?, "photos": [abs paths,
  * base first], "references"?: [{ "path", "name", "kind": "product" | "inspiration", "dimensions"? }] }]
