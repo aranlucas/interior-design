@@ -37,8 +37,8 @@ jobs:
       - run: pnpm run fmt:check
       - name: Verify Railway builds the server without runtime credentials
         run: |
-          command=$(node -p "require('./.railway/railway.ts').buildCommand")
-          bash -ec "$command"
+          node -e 'require("node:assert/strict").equal(require("./.railway/railway.ts").buildCommand, "ROOMFORM_LOCAL=true pnpm run build")'
+          ROOMFORM_LOCAL=true pnpm run build
           test -s .output/server/index.mjs
       - name: Smoke test the Railway server and production auth boundary
         run: pnpm run test:smoke
