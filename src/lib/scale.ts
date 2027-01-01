@@ -94,6 +94,12 @@ function labeledScan(text: string): Dimensions {
     const cm = match ? unitToCm(match[2]) : undefined;
     if (value !== undefined && cm !== undefined) assign(result, axis, value * cm);
   }
+  // "18 in width × 24 in depth" labels the number before each word, unless the word leads on to
+  // its own number, as in "3.6 m ceiling height 2.6 m". A separator ends that search.
+  const ownNumber = String.raw`(?:(?![×*,;/|\n]|\s+(?:x(?![a-z])|by\b|and\b))\D){0,20}\d`;
+  for (const [word, axis] of labelsComeFirst(text) ? [] : AXIS_WORDS) {
+    read(axis, new RegExp(`${NUM}\\s*${UNIT_GROUP}\\s*${word.source}(?!${ownNumber})`, "i"));
+  }
   for (const [word, axis] of AXIS_WORDS) {
     read(axis, new RegExp(`${word.source}[^\\d]{0,8}${NUM}\\s*${UNIT_GROUP}`, "i"));
   }
@@ -105,7 +111,7 @@ function labeledScan(text: string): Dimensions {
     read(axis, new RegExp(`${NUM}\\s*${UNIT_GROUP}\\s*${letter}\\b(?!/)`, "i"));
   }
   for (const [word, axis] of AXIS_POSTFIX) {
-    read(axis, new RegExp(`${NUM}\\s*${UNIT_GROUP}?\\s*${word.source}`));
+    read(axis, new RegExp(`${NUM}\\s*${UNIT_GROUP}?\\s*${word.source}`, "i"));
   }
   return result;
 }
@@ -148,10 +154,17 @@ function joinFeetAndInches(text: string) {
   );
 }
 
+/** Reads 80,5 as 80.5 and 1,200 as 1200. Longer lists such as 211,88,83 keep their separators. */
+function normalizeCommas(text: string) {
+  return text
+    .replace(/(?<![\d.,])(\d),(\d{3})(?!,?\d)/g, "$1$2")
+    .replace(/(?<![\d.,])(\d+),(\d{1,2})(?!,?\d)/g, "$1.$2");
+}
+
 /** Parses product dimension strings like "211 × 88 × 83 cm", "W:228cm D:98cm H:80cm" or `84 1/4"`. */
 export function parseDimensions(text: string | undefined): Dimensions | undefined {
   if (!text?.trim()) return undefined;
-  const joined = joinFeetAndInches(text);
+  const joined = joinFeetAndInches(normalizeCommas(text));
   const result = { ...positionalScan(joined), ...labeledScan(joined) };
   return result.widthCm || result.depthCm || result.heightCm ? result : undefined;
 }

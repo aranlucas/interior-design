@@ -139,7 +139,7 @@ it("accepts the documented Railway callback", async () => {
 
 it("starts production sign-in at shared Better Auth with the registered Railway callback", async () => {
   vi.stubEnv("APP_URL", "https://roomform.up.railway.app");
-  const issuer = "https://auth.aranlucas.workers.dev/api/auth";
+  const issuer = "https://auth.lucasarango.space/api/auth";
   vi.stubGlobal("fetch", async (input: URL | string) => {
     if (String(input) === issuer + "/.well-known/openid-configuration")
       return Response.json({
@@ -164,11 +164,11 @@ it("starts production sign-in at shared Better Auth with the registered Railway 
 
 it.each([
   "https://untrusted.example/oauth2/authorize",
-  "https://auth.aranlucas.workers.dev/auth/sign-in",
+  "https://auth.lucasarango.space/auth/sign-in",
 ])(
   "rejects an unexpected authorization endpoint before redirecting the browser to %s",
   async (endpoint) => {
-    const issuer = "https://auth.aranlucas.workers.dev/api/auth";
+    const issuer = "https://auth.lucasarango.space/api/auth";
     vi.stubGlobal("fetch", async () =>
       Response.json({
         issuer,

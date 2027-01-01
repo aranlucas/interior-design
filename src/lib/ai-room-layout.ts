@@ -293,7 +293,11 @@ export function validateAiRoomLayout(value: unknown, photoCount: number): AiRoom
     ...layout.fixtures,
     ...(layout.products ?? []).map((p) => ({ ...p, bottom: 0 })),
   ];
+  // Scaling and mirroring round every value to 1 mm, so a piece flush with a wall can overshoot it.
+  const tolerance = 0.005;
   for (const fixture of footprintBoxes) {
+    const halfWidth = Math.max(0, fixture.width / 2 - tolerance),
+      halfDepth = Math.max(0, fixture.depth / 2 - tolerance);
     if (fixture.bottom + fixture.height > layout.ceilingHeight + 0.02)
       throw new Error(`The AI-estimated ${fixture.label} extends above the ceiling.`);
     const yaw = (fixture.yawDegrees * Math.PI) / 180;
@@ -303,14 +307,8 @@ export function validateAiRoomLayout(value: unknown, photoCount: number): AiRoom
       [1, 1],
       [-1, 1],
     ].map(([x, z]) => ({
-      x:
-        fixture.x +
-        ((x * fixture.width) / 2) * Math.cos(yaw) +
-        ((z * fixture.depth) / 2) * Math.sin(yaw),
-      z:
-        fixture.z -
-        ((x * fixture.width) / 2) * Math.sin(yaw) +
-        ((z * fixture.depth) / 2) * Math.cos(yaw),
+      x: fixture.x + x * halfWidth * Math.cos(yaw) + z * halfDepth * Math.sin(yaw),
+      z: fixture.z - x * halfWidth * Math.sin(yaw) + z * halfDepth * Math.cos(yaw),
     }));
     // Corners alone do not catch a box spanning the missing part of an L-shaped room.
     const crossesBoundary = corners.some((a, i) => {

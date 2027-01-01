@@ -9,7 +9,7 @@ it("retries failed discovery and caches successful discovery for later logins", 
   try {
     configureAuth();
     vi.stubEnv("DATA_DIR", dir);
-    const issuer = "https://auth.aranlucas.workers.dev/api/auth";
+    const issuer = "https://auth.lucasarango.space/api/auth";
     let attempts = 0;
     vi.stubGlobal("fetch", async (input: URL | string) => {
       if (String(input).endsWith("/.well-known/openid-configuration")) {

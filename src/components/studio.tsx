@@ -1,6 +1,7 @@
 import { useHydrated } from "@tanstack/react-router";
 import { LoaderCircle } from "lucide-react";
 import { useStudio } from "../hooks/use-studio";
+import { sharedAuth } from "../lib/shared-auth";
 import { RoomTypes } from "./studio-controls";
 import { TopBar } from "./top-bar";
 import { StudioStage } from "./studio-stage";
@@ -29,11 +30,7 @@ export function Studio({ roomId = "" }: { roomId?: string }) {
             </p>
             <a
               className="button primary block"
-              href={
-                session.authConfigured
-                  ? "/api/auth/login"
-                  : "https://auth.aranlucas.workers.dev/account"
-              }
+              href={session.authConfigured ? "/api/auth/login" : sharedAuth + "/account"}
             >
               Sign in
             </a>
