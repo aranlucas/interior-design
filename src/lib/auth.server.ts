@@ -3,9 +3,10 @@ import { ENV } from "varlock/env";
 import * as oidc from "openid-client";
 import { EncryptJWT, jwtDecrypt } from "jose";
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import { sharedAuth } from "./shared-auth";
 import { db } from "./storage.server";
 import type { User } from "./types";
-const issuer = "https://auth.aranlucas.workers.dev/api/auth";
+const issuer = sharedAuth + "/api/auth";
 export const devBypass = () =>
   ENV.ROOMFORM_LOCAL === true && ENV.NODE_ENV !== "production" && !ENV.VERCEL;
 function key() {

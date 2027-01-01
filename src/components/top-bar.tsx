@@ -1,4 +1,5 @@
 import { ChevronDown, Pencil, LogOut, Plus, Trash2 } from "lucide-react";
+import { sharedAuth } from "../lib/shared-auth";
 import type { StudioState } from "../hooks/use-studio";
 export function TopBar({ state }: { state: StudioState }) {
   const { all, roomId, setRoomId, setModal, busy, locked, me, signed, deleteCurrentRoom } = state;
@@ -59,7 +60,7 @@ export function TopBar({ state }: { state: StudioState }) {
         {me && (
           <a
             className="avatar"
-            href="https://auth.aranlucas.workers.dev/account"
+            href={sharedAuth + "/account"}
             title={session?.local ? "Local workspace" : me.name}
           >
             {me.name.slice(0, 1).toUpperCase() || "?"}

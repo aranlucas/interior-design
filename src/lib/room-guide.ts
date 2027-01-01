@@ -27,6 +27,11 @@ export const roomGuideInput = z.object({
   showFixtures: z.boolean(),
 });
 export type RoomGuide = z.infer<typeof roomGuideInput>;
+/** References for a guided design: the client's selection, then placed products that still exist. */
+export function guideReferences(selected: string[], placed: string[], available: { id: string }[]) {
+  const existing = placed.filter((id) => available.some((item) => item.id === id));
+  return [...new Set([...selected, ...existing])].slice(0, 10);
+}
 export type RoomGuideConstraints = {
   layout: AiRoomLayout;
   capture: Omit<RoomGuide, "image">;

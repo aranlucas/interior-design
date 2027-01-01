@@ -3,6 +3,7 @@ import { lazy, Suspense, useState } from "react";
 import { Box, Cloud, Download, ImagePlus, LoaderCircle, Sparkles } from "lucide-react";
 import type { StudioState } from "../hooks/use-studio";
 import type { useReconstruction } from "../hooks/use-reconstruction";
+import { guideReferences } from "../lib/room-guide";
 import { reconstructionIsCurrent } from "../lib/reconstruction";
 import { PhotoMatcher } from "./photo-matcher";
 const ReconstructedRoomScene = lazy(() => import("./reconstructed-room-scene"));
@@ -130,7 +131,7 @@ function ReconstructionView({ state, reconstruction, busy, outdated }: PreviewPr
           void state.generate({
             roomGuide,
             // Placed products need their photos; keep the client's selection order first.
-            assetIds: [...new Set([...state.selected, ...placed])].slice(0, 10),
+            assetIds: guideReferences(state.selected, placed, state.refs),
           })
         }
       />

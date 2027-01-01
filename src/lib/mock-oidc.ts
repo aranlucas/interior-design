@@ -2,7 +2,7 @@ import { expect, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
-const issuer = "https://auth.aranlucas.workers.dev/api/auth";
+const issuer = "https://auth.lucasarango.space/api/auth";
 const keys = {
   RS256: await generateKeyPair("RS256"),
   RS384: await generateKeyPair("RS384"),

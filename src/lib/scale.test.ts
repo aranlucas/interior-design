@@ -66,6 +66,33 @@ describe("parseDimensions", () => {
     expect(parseDimensions("84 in w/ cushions")).toBeUndefined();
   });
 
+  it("reads words after each number, in any letter case", () => {
+    expect(parseDimensions('84" Wide x 37" Deep x 30" High')).toEqual({
+      widthCm: 213.4,
+      depthCm: 94,
+      heightCm: 76.2,
+    });
+    expect(parseDimensions("18 in width × 24 in height")).toEqual({ widthCm: 45.7, heightCm: 61 });
+    expect(parseRoomMeasurements("4.2 × 3.6 m ceiling 2.6 m")).toEqual({
+      widthCm: 420,
+      depthCm: 360,
+      heightCm: 260,
+    });
+  });
+
+  it("reads decimal and thousands commas without splitting the number", () => {
+    expect(parseDimensions("Höjd: 80,5 cm")).toEqual({ heightCm: 80.5 });
+    expect(parseDimensions("211,5 × 88 × 83 cm")).toEqual({
+      widthCm: 211.5,
+      depthCm: 88,
+      heightCm: 83,
+    });
+    expect(parseDimensions("1,200 x 900 mm")).toEqual({ widthCm: 120, depthCm: 90 });
+    const listed = { widthCm: 211, depthCm: 88, heightCm: 83 };
+    expect(parseDimensions("211,88,83 cm")).toEqual(listed);
+    expect(parseDimensions("211, 88, 83 cm")).toEqual(listed);
+  });
+
   it("combines labeled and positional parts and rejects noise", () => {
     expect(parseRoomMeasurements("4.2 × 3.6 m, ceiling 2.6 m")).toEqual({
       widthCm: 420,

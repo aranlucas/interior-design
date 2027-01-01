@@ -123,6 +123,17 @@ describe("layout repair and calibration", () => {
     expect(scaled.products![0]).toMatchObject({ x: 2.5, z: 3.75, width: 2.11, depth: 0.88 });
   });
 
+  it("accepts a scaled room whose furniture stands against a wall", () => {
+    const layout = exampleAiRoomLayout();
+    Object.assign(layout.fixtures[0], { x: 3.25, z: 5.6 });
+    for (let meters = 3; meters < 5; meters += 0.01) {
+      const scaled = scaleAiRoomLayout(layout, meters / wallLength(layout, 0));
+      expect(() => validateAiRoomLayout(scaled, 1)).not.toThrow();
+    }
+    layout.fixtures[0].x += 0.02;
+    expect(() => validateAiRoomLayout(layout, 1)).toThrow("outside the room");
+  });
+
   it("rejects placed products that leave the room", () => {
     const layout = exampleAiRoomLayout();
     layout.products = [
