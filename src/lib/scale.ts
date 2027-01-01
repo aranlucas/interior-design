@@ -94,10 +94,11 @@ function labeledScan(text: string): Dimensions {
     const cm = match ? unitToCm(match[2]) : undefined;
     if (value !== undefined && cm !== undefined) assign(result, axis, value * cm);
   }
-  // "18 in width × 24 in depth" labels the number before each word, unless a number follows it
-  // directly, as in "3.6 m ceiling 2.6 m".
+  // "18 in width × 24 in depth" labels the number before each word, unless the word leads on to
+  // its own number, as in "3.6 m ceiling height 2.6 m". A separator ends that search.
+  const ownNumber = String.raw`(?:(?![×*,;/|\n]|\s+(?:x(?![a-z])|by\b|and\b))\D){0,20}\d`;
   for (const [word, axis] of labelsComeFirst(text) ? [] : AXIS_WORDS) {
-    read(axis, new RegExp(`${NUM}\\s*${UNIT_GROUP}\\s*${word.source}(?!\\s*[:=]?\\s*\\d)`, "i"));
+    read(axis, new RegExp(`${NUM}\\s*${UNIT_GROUP}\\s*${word.source}(?!${ownNumber})`, "i"));
   }
   for (const [word, axis] of AXIS_WORDS) {
     read(axis, new RegExp(`${word.source}[^\\d]{0,8}${NUM}\\s*${UNIT_GROUP}`, "i"));

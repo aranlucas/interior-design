@@ -80,6 +80,22 @@ describe("parseDimensions", () => {
     });
   });
 
+  it.each([
+    "4.2 × 3.6 m ceiling height 2.6 m",
+    "4.2 × 3.6 m ceiling approx 2.6 m",
+    "4.2 × 3.6 m ceiling is 2.6 m",
+    "4.2 × 3.6 m ceiling 2.6 m height",
+  ])("does not take the room depth for the ceiling height in %s", (text) => {
+    expect(parseRoomMeasurements(text)).toEqual({ widthCm: 420, depthCm: 360, heightCm: 260 });
+  });
+
+  it.each(["×", "x", "by", "and", ",", "/"])("ends a trailing label at %s", (separator) => {
+    expect(parseDimensions(`18 in width ${separator} 24 in height`)).toEqual({
+      widthCm: 45.7,
+      heightCm: 61,
+    });
+  });
+
   it("reads decimal and thousands commas without splitting the number", () => {
     expect(parseDimensions("Höjd: 80,5 cm")).toEqual({ heightCm: 80.5 });
     expect(parseDimensions("211,5 × 88 × 83 cm")).toEqual({
